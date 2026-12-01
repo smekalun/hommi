@@ -1,7 +1,7 @@
 ---
 id: F-011
 title: Команда /accept для приёмки задачи
-status: review
+status: done
 priority: normal
 ---
 
