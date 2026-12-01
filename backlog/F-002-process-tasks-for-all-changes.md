@@ -1,7 +1,7 @@
 ---
 id: F-002
 title: Правило процесса — любые изменения через задачу
-status: review
+status: done
 priority: normal
 ---
 
