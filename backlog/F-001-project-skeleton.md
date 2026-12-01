@@ -1,7 +1,7 @@
 ---
 id: F-001
 title: Каркас проекта
-status: review
+status: done
 priority: high
 ---
 
