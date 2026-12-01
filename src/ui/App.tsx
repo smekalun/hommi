@@ -1,8 +1,12 @@
 import { useEffect } from 'react';
 import { SIM_CONFIG } from '../sim/config';
 import { gameTimeOf } from '../sim/engine/time';
+import { DEFAULT_PARAMS } from '../sim/engine/world';
 import { formatGameTime } from './format';
+import { LocationPanel } from './LocationPanel';
+import { MapCanvas } from './MapCanvas';
 import { send } from './simClient';
+import { StartForm } from './StartForm';
 import { useSimStore } from './store';
 
 export function App() {
@@ -11,7 +15,7 @@ export function App() {
   const speed = useSimStore((s) => s.speed);
 
   useEffect(() => {
-    send({ type: 'init' });
+    send({ type: 'init', params: DEFAULT_PARAMS });
   }, []);
 
   const tick = snapshot?.tick ?? 0;
@@ -19,6 +23,9 @@ export function App() {
   return (
     <main className="app">
       <h1>Хомми</h1>
+      <section className="panel">
+        <StartForm />
+      </section>
       <section className="panel">
         <div className="controls">
           <button onClick={() => send({ type: 'start' })} disabled={running}>
@@ -39,15 +46,17 @@ export function App() {
               </button>
             ))}
           </span>
+          <span className="clock">{formatGameTime(gameTimeOf(tick))}</span>
+          <span className="seed">
+            Seed: <span className="selectable">{snapshot ? snapshot.seed : '—'}</span>
+          </span>
         </div>
-        <dl className="info">
-          <dt>Время</dt>
-          <dd>{formatGameTime(gameTimeOf(tick))}</dd>
-          <dt>Тик</dt>
-          <dd>{tick}</dd>
-          <dt>Seed</dt>
-          <dd>{snapshot ? snapshot.seed : '—'}</dd>
-        </dl>
+      </section>
+      <section className="world">
+        <div className="panel map-panel">
+          <MapCanvas />
+        </div>
+        <LocationPanel />
       </section>
     </main>
   );

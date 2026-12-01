@@ -6,9 +6,9 @@ const worker = new Worker(new URL('../sim/worker.ts', import.meta.url), { type: 
 
 worker.onmessage = (e: MessageEvent<WorkerToUi>) => {
   const msg = e.data;
-  if (msg.type === 'snapshot') {
-    useSimStore.getState().setFromWorker(msg.snapshot, msg.running, msg.speed);
-  }
+  const store = useSimStore.getState();
+  if (msg.type === 'world') store.setWorld(msg.world);
+  else store.setFromWorker(msg.snapshot, msg.running, msg.speed);
 };
 
 export function send(msg: UiToWorker): void {

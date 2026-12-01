@@ -2,7 +2,7 @@ import type { UiToWorker, WorkerToUi } from '../shared/protocol';
 import { SIM_CONFIG } from './config';
 import { randomSeed } from './engine/rng';
 import { TickScheduler } from './engine/scheduler';
-import { createWorld, snapshotOf, step, type World } from './engine/world';
+import { createWorld, snapshotOf, step, worldInfoOf, type World } from './engine/world';
 
 /**
  * Runs the world in response to UI commands. Independent of the Worker API so it can be tested:
@@ -21,9 +21,10 @@ export class SimHost {
   handle(msg: UiToWorker): void {
     switch (msg.type) {
       case 'init':
-        this.world = createWorld(msg.seed ?? randomSeed());
+        this.world = createWorld(msg.params.seed ?? randomSeed(), msg.params);
         this.running = false;
         this.scheduler.reset();
+        this.post({ type: 'world', world: worldInfoOf(this.world) });
         break;
       case 'start':
         this.running = true;

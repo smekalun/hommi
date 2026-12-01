@@ -1,7 +1,7 @@
 ---
 id: F-003
 title: Мир-граф, еда в локациях, стартовые условия и карта
-status: ready
+status: in-progress
 priority: high
 ---
 

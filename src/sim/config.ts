@@ -1,3 +1,5 @@
+import type { AbundanceId } from '../shared/protocol';
+
 /** Global simulation constants. Balance values live here or in content registries, never in engine code. */
 export const SIM_CONFIG = {
   /** Game hours per tick. */
@@ -16,3 +18,54 @@ export const SIM_CONFIG = {
 } as const;
 
 export type Speed = (typeof SIM_CONFIG.speeds)[number];
+
+/** Truncated normal distribution parameters, see engine/random.ts `normal`. */
+export interface NormalParams {
+  mean: number;
+  sd: number;
+  min: number;
+  max: number;
+}
+
+export const WORLD_CONFIG = {
+  locationCount: { default: 20, min: 5, max: 60 },
+  /** Map area in abstract units; also the aspect ratio of the drawn map. */
+  mapWidth: 1.5,
+  mapHeight: 1,
+  /** Minimum distance between locations = factor × sqrt(map area / N). */
+  minDistanceFactor: 0.55,
+  /** Edges are added until the average number of neighbours reaches this value. */
+  targetAvgDegree: 3,
+  maxDegree: 5,
+  /** An edge may not pass closer than this × min distance to a third location. */
+  edgeClearanceFactor: 0.35,
+  /** Travel time along an edge, in ticks: the shortest edge of the world → min, the longest → max. */
+  travelTicks: { min: 1, max: 3 },
+
+  food: {
+    /** Capacity K, food units (1 unit = 10 satiety), before the abundance multiplier. */
+    capacity: { mean: 30, sd: 12, min: 5, max: 80 } satisfies NormalParams,
+    /** Logistic growth rate r, per day. */
+    growthRate: { mean: 1.0, sd: 0.25, min: 0.4, max: 1.6 } satisfies NormalParams,
+    /** Initial stock as a share of capacity. */
+    initialFill: { mean: 0.7, sd: 0.2, min: 0.3, max: 1.0 } satisfies NormalParams,
+    /** Inflow from outside, share of capacity per day, before the neighbour modifier. */
+    inflowPerDay: 0.01,
+    /** Inflow multiplier = base + average neighbour fill (0.5…1.5). */
+    inflowNeighborBase: 0.5,
+    /** Daily random growth multiplier ("weather"). */
+    weather: { mean: 1, sd: 0.2, min: 0.5, max: 1.5 } satisfies NormalParams,
+  },
+
+  /** Food abundance levels in UI order; the multiplier scales location capacity. */
+  abundance: [
+    { id: 'scarce', multiplier: 0.5 },
+    { id: 'normal', multiplier: 1 },
+    { id: 'abundant', multiplier: 2 },
+  ] satisfies { id: AbundanceId; multiplier: number }[],
+  defaultAbundance: 'normal' satisfies AbundanceId,
+} as const;
+
+export function abundanceMultiplier(id: AbundanceId): number {
+  return WORLD_CONFIG.abundance.find((a) => a.id === id)?.multiplier ?? 1;
+}
