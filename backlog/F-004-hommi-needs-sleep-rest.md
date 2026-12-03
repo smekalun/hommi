@@ -1,7 +1,7 @@
 ---
 id: F-004
 title: Хомми — черты, потребности, сон и отдых
-status: review
+status: done
 priority: high
 ---
 
