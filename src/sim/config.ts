@@ -1,4 +1,4 @@
-import type { AbundanceId } from '../shared/protocol';
+import type { AbundanceId, SpawnMode } from '../shared/protocol';
 
 /** Global simulation constants. Balance values live here or in content registries, never in engine code. */
 export const SIM_CONFIG = {
@@ -6,6 +6,11 @@ export const SIM_CONFIG = {
   hoursPerTick: 1,
   hoursPerDay: 24,
   daysPerYear: 365,
+  /** Hour of day at tick 0. */
+  startHour: 6,
+  /** Night is [nightStartHour, 24) ∪ [0, nightEndHour): more wish to sleep, darker map. */
+  nightStartHour: 22,
+  nightEndHour: 6,
   /** Available speeds, in ticks per real second. The first one is the default. */
   speeds: [1, 5, 10],
   /** How often the worker advances the world and sends a snapshot to the UI, in ms (≤ 10 per second). */
@@ -69,3 +74,15 @@ export const WORLD_CONFIG = {
 export function abundanceMultiplier(id: AbundanceId): number {
   return WORLD_CONFIG.abundance.find((a) => a.id === id)?.multiplier ?? 1;
 }
+
+export const HOMMI_CONFIG = {
+  count: { default: 10, min: 1, max: 100 },
+  defaultSpawnMode: 'together' satisfies SpawnMode,
+  /** Starting age, years. */
+  startAge: { mean: 30, sd: 8, min: 15, max: 50 } satisfies NormalParams,
+  /**
+   * TEMPORARY action choice (F-004, replaced by F-005): every awake tick a hommi falls asleep with
+   * probability `logistic((sleepiness − center) / width) × day/night multiplier`, otherwise rests.
+   */
+  sleepOnset: { center: 16, width: 2, nightMultiplier: 1.5, dayMultiplier: 0.2 },
+} as const;

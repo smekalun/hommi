@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { foodDelta } from './food';
+import { hourOfTick } from './time';
 import { createWorld, step } from './world';
 
 const DT = 1 / 24; // one tick = one hour
@@ -71,11 +72,12 @@ describe('food growth', () => {
 
   it('weather changes once a day, not every tick', () => {
     const w = createWorld(7);
-    step(w); // tick 0 → new day
+    while (hourOfTick(w.tick) !== 0) step(w);
+    step(w); // midnight → new day
     const first = w.locations.map((l) => l.weather);
     for (let t = 1; t < 24; t++) step(w);
     expect(w.locations.map((l) => l.weather)).toEqual(first);
-    step(w); // tick 24 → next day
+    step(w); // next midnight
     expect(w.locations.map((l) => l.weather)).not.toEqual(first);
   });
 });

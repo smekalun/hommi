@@ -28,6 +28,8 @@ describe('SimHost', () => {
     expect(world?.locations).toHaveLength(12);
     expect(last().snapshot.tick).toBe(0);
     expect(last().snapshot.food).toHaveLength(12);
+    expect(world?.hommi).toHaveLength(10);
+    expect(last().snapshot.hommi).toHaveLength(10);
     expect(last().running).toBe(false);
   });
 
