@@ -14,6 +14,24 @@ export interface NeedDef {
   start: 'max' | 'zero';
   /** Background change per tick while awake and while asleep. */
   drift: { awake: number; asleep: number };
+  /**
+   * Extra background change while another need is within a range (shares of its maximum, both
+   * bounds inclusive). Needs are drifted in registry order, so a condition sees the values of needs
+   * above it already drifted in this tick.
+   */
+  driftWhen?: readonly DriftCondition[];
+  /** The hommi dies when this need reaches 0; the cause for the UI («от голода»). */
+  deathAtZero?: string;
+}
+
+export interface DriftCondition {
+  need: string;
+  /** Share of the maximum, default 0. */
+  atLeast?: number;
+  /** Share of the maximum, default 1. */
+  atMost?: number;
+  awake: number;
+  asleep: number;
 }
 
 export const NEEDS: readonly NeedDef[] = [
@@ -37,6 +55,13 @@ export const NEEDS: readonly NeedDef[] = [
     max: { base: 50, trait: 'endurance', perPoint: 2 },
     start: 'max',
     drift: { awake: 0, asleep: 0 },
+    driftWhen: [
+      // Starving: −1 per hour → death ~2.5 days after satiety reaches 0 (~6.5 days from full).
+      { need: 'satiety', atMost: 0, awake: -1, asleep: -1 },
+      // Fed: slow recovery, faster in sleep.
+      { need: 'satiety', atLeast: 0.5, awake: 0.5, asleep: 1 },
+    ],
+    deathAtZero: 'от голода',
   },
   {
     id: 'sleepiness',

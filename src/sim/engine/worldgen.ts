@@ -1,5 +1,6 @@
 import type { AbundanceId } from '../../shared/protocol';
 import { WORLD_CONFIG, abundanceMultiplier } from '../config';
+import { FOOD_TYPES } from '../content/food';
 import { NAME_ADJECTIVES, NAME_NOUNS } from '../content/locationNames';
 import { int, normal, uniform } from './random';
 import type { Rng } from './rng';
@@ -20,33 +21,30 @@ export function generateLocations(rng: Rng, count: number, abundance: AbundanceI
   const points = placePoints(rng, count, minDist);
   const edges = buildEdges(points, minDist);
   const names = makeNames(rng, count);
-  const f = WORLD_CONFIG.food;
   const mult = abundanceMultiplier(abundance);
+  const n = FOOD_TYPES.length;
 
   const locations: Location[] = points.map((p, id) => {
-    const capacity =
-      normal(rng, f.capacity.mean, f.capacity.sd, f.capacity.min, f.capacity.max) * mult;
-    const fill = normal(
-      rng,
-      f.initialFill.mean,
-      f.initialFill.sd,
-      f.initialFill.min,
-      f.initialFill.max,
-    );
+    const capacity = new Float64Array(n);
+    const growthRate = new Float64Array(n);
+    const food = new Float64Array(n);
+    FOOD_TYPES.forEach((f, t) => {
+      const c = f.capacity;
+      capacity[t] = normal(rng, c.mean, c.sd, c.min, c.max) * mult;
+      const i = f.initialFill;
+      const fill = normal(rng, i.mean, i.sd, i.min, i.max);
+      const g = f.growthRate;
+      growthRate[t] = normal(rng, g.mean, g.sd, g.min, g.max);
+      food[t] = capacity[t] * fill;
+    });
     return {
       id,
       name: names[id]!,
       x: p.x,
       y: p.y,
       capacity,
-      growthRate: normal(
-        rng,
-        f.growthRate.mean,
-        f.growthRate.sd,
-        f.growthRate.min,
-        f.growthRate.max,
-      ),
-      food: capacity * fill,
+      growthRate,
+      food,
       weather: 1,
       neighbors: [],
     };

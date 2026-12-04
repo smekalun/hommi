@@ -4,13 +4,14 @@ import {
   type ActionContext,
   type ActionDef,
   type CurveDef,
+  type HommiView,
   type ModifierDef,
 } from '../content/actions';
 import { desireWeight } from '../content/desireScale';
+import { FOOD_TYPES } from '../content/food';
 import { needIndex } from '../content/needs';
 import { TRAITS, traitIndex } from '../content/traits';
 import { chance, weightedIndex } from './random';
-import type { Rng } from './rng';
 import { isNight } from './time';
 
 /**
@@ -19,12 +20,8 @@ import { isNight } from './time';
  * into need/trait indices, so a tick does no lookups and no allocations.
  */
 
-/** What the choice reads from a hommi. */
-export interface ChoiceSubject extends ActionContext {
-  readonly needs: Float64Array;
-  readonly needMax: Float64Array;
-  readonly traits: Float64Array;
-}
+/** What the choice reads: the hommi, its location, the random generator. */
+export type ChoiceSubject = ActionContext;
 
 interface CompiledCurve {
   need: number;
@@ -48,6 +45,8 @@ interface CompiledModifier {
   to: number;
   factor: number;
   label: string;
+  /** For 'supply': amount each food type adds to the need per unit carried (0 if it does not). */
+  supply: Float64Array | null;
 }
 
 interface CompiledInterrupt {
@@ -115,7 +114,7 @@ function compileCurve(c: CurveDef): CompiledCurve {
 }
 
 function compileModifier(m: ModifierDef): CompiledModifier {
-  const base = { night: 1, day: 1, from: 0, to: 0, factor: 1, index: -1 };
+  const base = { night: 1, day: 1, from: 0, to: 0, factor: 1, index: -1, supply: null };
   switch (m.kind) {
     case 'trait': {
       const index = traitIndex(m.trait);
@@ -124,15 +123,24 @@ function compileModifier(m: ModifierDef): CompiledModifier {
     case 'timeOfDay':
       return { ...base, kind: 'timeOfDay', night: m.night, day: m.day, label: '' };
     case 'need':
+    case 'supply': {
+      const index = needIndex(m.need);
       return {
         ...base,
-        kind: 'need',
-        index: needIndex(m.need),
+        kind: m.kind,
+        index,
         from: m.from,
         to: m.to,
         factor: m.factor,
         label: m.label,
+        supply:
+          m.kind === 'supply'
+            ? Float64Array.from(FOOD_TYPES, (f) =>
+                f.restores.need === m.need ? f.restores.amount : 0,
+              )
+            : null,
       };
+    }
   }
 }
 
@@ -144,7 +152,7 @@ function logistic(x: number): number {
   return 1 / (1 + Math.exp(-x));
 }
 
-function share(h: ChoiceSubject, need: number): number {
+function share(h: HommiView, need: number): number {
   const max = h.needMax[need]!;
   return max > 0 ? h.needs[need]! / max : 0;
 }
@@ -153,7 +161,8 @@ function curveValue(c: CompiledCurve, s: number): number {
   return logistic((c.sign * (s - c.center)) / c.width) / c.norm;
 }
 
-function modifierFactor(m: CompiledModifier, h: ChoiceSubject, hour: number): number {
+function modifierFactor(m: CompiledModifier, ctx: ChoiceSubject, hour: number): number {
+  const h = ctx.hommi;
   switch (m.kind) {
     case 'trait': {
       const { mean, perPoint } = CHOICE_CONFIG.trait;
@@ -161,11 +170,21 @@ function modifierFactor(m: CompiledModifier, h: ChoiceSubject, hour: number): nu
     }
     case 'timeOfDay':
       return isNight(hour) ? m.night : m.day;
-    case 'need': {
-      const t = clamp01((m.from - share(h, m.index)) / (m.from - m.to));
-      return 1 + (m.factor - 1) * t * t * (3 - 2 * t);
+    case 'need':
+      return stepFactor(m, share(h, m.index));
+    case 'supply': {
+      let v = h.needs[m.index]!;
+      for (let t = 0; t < m.supply!.length; t++) v += h.inventory[t]! * m.supply![t]!;
+      const max = h.needMax[m.index]!;
+      return stepFactor(m, max > 0 ? v / max : 0);
     }
   }
+}
+
+/** ×1 at `from`, ×factor at `to`, a smooth step in between, geometric in the multiplier. */
+function stepFactor(m: CompiledModifier, s: number): number {
+  const t = clamp01((m.from - s) / (m.from - m.to));
+  return Math.pow(m.factor, t * t * (3 - 2 * t));
 }
 
 function clamp01(x: number): number {
@@ -173,14 +192,14 @@ function clamp01(x: number): number {
 }
 
 /** Desire weight of an action for a hommi at an hour; 0 if the action is not available. */
-export function desireWeightOf(a: CompiledAction, h: ChoiceSubject, hour: number): number {
-  if (a.def.available && !a.def.available(h)) return 0;
+export function desireWeightOf(a: CompiledAction, ctx: ChoiceSubject, hour: number): number {
+  if (a.def.available && !a.def.available(ctx)) return 0;
   let w = a.base;
   for (let i = 0; i < a.curves.length; i++) {
     const c = a.curves[i]!;
-    w *= curveValue(c, share(h, c.need));
+    w *= curveValue(c, share(ctx.hommi, c.need));
   }
-  for (let i = 0; i < a.modifiers.length; i++) w *= modifierFactor(a.modifiers[i]!, h, hour);
+  for (let i = 0; i < a.modifiers.length; i++) w *= modifierFactor(a.modifiers[i]!, ctx, hour);
   return w;
 }
 
@@ -188,11 +207,11 @@ export function desireWeightOf(a: CompiledAction, h: ChoiceSubject, hour: number
  * Bit mask of the modifiers shown in the log for an action: time of day always, others while they
  * change the weight.
  */
-export function activeModifiers(a: CompiledAction, h: ChoiceSubject, hour: number): number {
+export function activeModifiers(a: CompiledAction, ctx: ChoiceSubject, hour: number): number {
   let mask = 0;
   for (let i = 0; i < a.modifiers.length; i++) {
     const m = a.modifiers[i]!;
-    if (m.kind === 'timeOfDay' || Math.abs(modifierFactor(m, h, hour) - 1) > 1e-9) {
+    if (m.kind === 'timeOfDay' || Math.abs(modifierFactor(m, ctx, hour) - 1) > 1e-9) {
       mask |= 1 << i;
     }
   }
@@ -222,22 +241,21 @@ export function choiceWeight(weight: number, temperature: number): number {
  */
 export function chooseAction(
   set: ActionSet,
-  h: ChoiceSubject,
-  rng: Rng,
+  ctx: ChoiceSubject,
   hour: number,
   temperature: number = CHOICE_CONFIG.temperature,
 ): number {
   const w = set.scratch;
   const n = set.actions.length;
-  for (let i = 0; i < n; i++) w[i] = desireWeightOf(set.actions[i]!, h, hour);
+  for (let i = 0; i < n; i++) w[i] = desireWeightOf(set.actions[i]!, ctx, hour);
   let picked: number;
   if (temperature === 1) {
-    picked = weightedIndex(rng, w);
+    picked = weightedIndex(ctx.rng, w);
   } else {
     // Rare path (T ≠ 1): transform into a second buffer, keep raw weights for the log.
     const t = transformed(set, n);
     for (let i = 0; i < n; i++) t[i] = choiceWeight(w[i]!, temperature);
-    picked = weightedIndex(rng, t);
+    picked = weightedIndex(ctx.rng, t);
   }
   if (picked >= 0) return picked;
   // No positive weight (every action unavailable or "never" rounded to 0): the first action that
@@ -254,14 +272,14 @@ function transformed(set: ActionSet, n: number): Float64Array {
 }
 
 /** Chance per tick of one interrupt condition. */
-export function interruptChance(i: CompiledInterrupt, h: ChoiceSubject): number {
+export function interruptChance(i: CompiledInterrupt, h: HommiView): number {
   return i.chance * curveValue(i.curve, share(h, i.curve.need));
 }
 
 /** Roll every interrupt condition of a running action; index of the one that fired, or -1. */
-export function rollInterrupt(a: CompiledAction, h: ChoiceSubject, rng: Rng): number {
+export function rollInterrupt(a: CompiledAction, ctx: ChoiceSubject): number {
   for (let i = 0; i < a.interrupts.length; i++) {
-    if (chance(rng, interruptChance(a.interrupts[i]!, h))) return i;
+    if (chance(ctx.rng, interruptChance(a.interrupts[i]!, ctx.hommi))) return i;
   }
   return -1;
 }

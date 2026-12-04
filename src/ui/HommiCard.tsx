@@ -1,7 +1,8 @@
 import { NEEDS } from '../sim/content/needs';
 import { TRAITS } from '../sim/content/traits';
 import { DecisionLog } from './DecisionLog';
-import { actionOf, dotColor, isAsleep } from './hommiView';
+import { carriedWord } from './foodView';
+import { actionOf, deathWord, dotColor, isAsleep } from './hommiView';
 import { useSimStore } from './store';
 import { hoursWord, needWord, traitWord, yearsWord } from './words';
 
@@ -25,16 +26,21 @@ export function HommiCard({ id }: { id: number }) {
           {world.locations[state.location]?.name}
         </button>
       </p>
-      <p>
-        <span
-          className="dot"
-          style={
-            isAsleep(state) ? { borderColor: color } : { background: color, borderColor: color }
-          }
-        />{' '}
-        {action ? action.label : 'Ещё ничего не делал'}
-        {state.remaining > 0 && <span className="num"> — ещё ~{hoursWord(state.remaining)}</span>}
-      </p>
+      {state.dead ? (
+        <p className="dead-mark">Умер — {deathWord(state).replace(/^умер /, '')}</p>
+      ) : (
+        <p>
+          <span
+            className="dot"
+            style={
+              isAsleep(state) ? { borderColor: color } : { background: color, borderColor: color }
+            }
+          />{' '}
+          {action ? action.label : 'Ещё ничего не делал'}
+          {state.remaining > 0 && <span className="num"> — ещё ~{hoursWord(state.remaining)}</span>}
+        </p>
+      )}
+      <p>Несёт: {carriedWord(state.carried)}</p>
 
       <h3>Состояние</h3>
       <ul className="stats">

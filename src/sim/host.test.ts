@@ -109,4 +109,25 @@ describe('SimHost', () => {
     host.handle({ type: 'init', params: params(2) });
     expect(last().snapshot.journal).toBeUndefined();
   });
+
+  it('when everybody is dead the simulation pauses and does not start again', () => {
+    const { host, last } = setup();
+    host.handle({ type: 'init', params: { ...params(1), hommiCount: 2 } });
+    // Reach into the world through the protocol-free path: starve everybody right now.
+    const world = (host as unknown as { world: import('./engine/world').World }).world;
+    for (const h of world.hommis) {
+      h.needs.fill(0);
+    }
+    host.handle({ type: 'setSpeed', speed: 10 });
+    host.handle({ type: 'start' });
+    frames(host, 10);
+    expect(last().running).toBe(false);
+    expect(last().snapshot.hommi.every((h) => h.dead !== null)).toBe(true);
+    expect(last().snapshot.hommi[0]!.dead?.cause).toBe('от голода');
+    const tick = last().snapshot.tick;
+    host.handle({ type: 'start' });
+    frames(host, 10);
+    expect(last().running).toBe(false);
+    expect(last().snapshot.tick).toBe(tick);
+  });
 });

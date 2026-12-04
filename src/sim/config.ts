@@ -48,12 +48,7 @@ export const WORLD_CONFIG = {
   travelTicks: { min: 1, max: 3 },
 
   food: {
-    /** Capacity K, food units (1 unit = 10 satiety), before the abundance multiplier. */
-    capacity: { mean: 30, sd: 12, min: 5, max: 80 } satisfies NormalParams,
-    /** Logistic growth rate r, per day. */
-    growthRate: { mean: 1.0, sd: 0.25, min: 0.4, max: 1.6 } satisfies NormalParams,
-    /** Initial stock as a share of capacity. */
-    initialFill: { mean: 0.7, sd: 0.2, min: 0.3, max: 1.0 } satisfies NormalParams,
+    // Capacity, growth rate and initial fill of each food type live in content/food.ts.
     /** Inflow from outside, share of capacity per day, before the neighbour modifier. */
     inflowPerDay: 0.01,
     /** Inflow multiplier = base + average neighbour fill (0.5…1.5). */
@@ -80,6 +75,8 @@ export const HOMMI_CONFIG = {
   defaultSpawnMode: 'together' satisfies SpawnMode,
   /** Starting age, years. */
   startAge: { mean: 30, sd: 8, min: 15, max: 50 } satisfies NormalParams,
+  /** Carrying capacity by weight = base + perPoint × trait (spec 4.2). */
+  carry: { base: 50, trait: 'endurance', perPoint: 2 },
 } as const;
 
 /** Action choice (spec 4.4, F-005). */

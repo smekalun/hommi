@@ -295,3 +295,22 @@ button.link {
 .journal li {
   margin: 3px 0;
 }
+
+.hommi-row.dead {
+  color: var(--muted);
+}
+
+.hommi-row.dead .dot {
+  border-color: #bbb;
+}
+
+.dead-mark {
+  color: var(--muted);
+}
+
+.ended {
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: #f3e9e4;
+}

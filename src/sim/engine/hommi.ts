@@ -1,8 +1,10 @@
 import type { HommiInfo, HommiJournal, HommiState, SpawnMode } from '../../shared/protocol';
 import { CHOICE_CONFIG, HOMMI_CONFIG, SIM_CONFIG } from '../config';
 import { NAME_BLOCKLIST, NAME_ENDINGS, NAME_SHAPE, NAME_SYLLABLES } from '../content/hommiNames';
-import { NEEDS, needMaxima } from '../content/needs';
-import { TRAITS } from '../content/traits';
+import type { ActionContext, LocationView } from '../content/actions';
+import { FOOD_TYPES } from '../content/food';
+import { NEEDS, needIndex, needMaxima } from '../content/needs';
+import { TRAITS, traitIndex } from '../content/traits';
 import {
   activeModifiers,
   chooseAction,
@@ -35,6 +37,15 @@ export interface Hommi {
   actionTicks: number;
   /** Last decisions and interrupts. */
   journal: Journal;
+  /** Units carried per food type (FOOD_TYPES order). */
+  inventory: Float64Array;
+  /** Carrying capacity by weight (derived from traits). */
+  carryMax: number;
+  alive: boolean;
+  /** Tick of death, -1 while alive. */
+  diedAt: number;
+  /** Cause of death for the UI («от голода»), null while alive. */
+  deathCause: string | null;
 }
 
 const TICKS_PER_YEAR = (SIM_CONFIG.hoursPerDay * SIM_CONFIG.daysPerYear) / SIM_CONFIG.hoursPerTick;
@@ -63,6 +74,7 @@ export function createHommis(
       needs[i] = n.start === 'max' ? needMax[i]! : 0;
     });
     const ageYears = normal(rng, a.mean, a.sd, a.min, a.max);
+    const c = HOMMI_CONFIG.carry;
     hommis.push({
       id,
       name: names[id]!,
@@ -75,6 +87,11 @@ export function createHommis(
       actionDone: true,
       actionTicks: 0,
       journal: new Journal(CHOICE_CONFIG.journalSize, set.actions.length),
+      inventory: new Float64Array(FOOD_TYPES.length),
+      carryMax: c.base + c.perPoint * traits[traitIndex(c.trait)]!,
+      alive: true,
+      diedAt: -1,
+      deathCause: null,
     });
   }
   return hommis;
@@ -108,27 +125,69 @@ function pick<T>(rng: Rng, items: readonly T[]): T {
 
 // --- tick -----------------------------------------------------------------------------------------
 
+/** Background drift conditions compiled to indices: [need, other need, atLeast, atMost, awake, asleep]. */
+interface CompiledDrift {
+  need: number;
+  other: number;
+  atLeast: number;
+  atMost: number;
+  awake: number;
+  asleep: number;
+}
+
+const DRIFT_WHEN: readonly CompiledDrift[][] = NEEDS.map((n, need) =>
+  (n.driftWhen ?? []).map((c) => ({
+    need,
+    other: needIndex(c.need),
+    atLeast: c.atLeast ?? 0,
+    atMost: c.atMost ?? 1,
+    awake: c.awake,
+    asleep: c.asleep,
+  })),
+);
+
+/** Reused for every hommi of a tick: no allocation per step. */
+const ctx: ActionContext = {
+  hommi: null as unknown as Hommi,
+  here: null as unknown as LocationView,
+  rng: null as unknown as Rng,
+};
+
 /**
- * One tick of a hommi: background drift → maybe interrupt the running action → choose a new action
- * if idle → apply it → maybe finish it. `tick` is the world tick being played, `hour` its hour.
+ * One tick of a living hommi: background drift → maybe die → maybe interrupt the running action →
+ * choose a new action if idle → apply it (effects, then `perform`) → maybe die → maybe finish it.
+ * `tick` is the world tick being played, `hour` its hour, `here` the hommi's location.
  */
 export function stepHommi(
   h: Hommi,
   rng: Rng,
   tick: number,
   hour: number,
+  here: LocationView,
   set: ActionSet = DEFAULT_ACTIONS,
 ): void {
+  if (!h.alive) return;
   h.ageTicks++;
+  ctx.hommi = h;
+  ctx.here = here;
+  ctx.rng = rng;
 
   const asleep = !h.actionDone && set.actions[h.action]!.def.sleeping;
   for (let i = 0; i < NEEDS.length; i++) {
     const d = NEEDS[i]!.drift;
     addNeed(h, i, asleep ? d.asleep : d.awake);
+    const conds = DRIFT_WHEN[i]!;
+    for (let j = 0; j < conds.length; j++) {
+      const c = conds[j]!;
+      const max = h.needMax[c.other]!;
+      const share = max > 0 ? h.needs[c.other]! / max : 0;
+      if (share >= c.atLeast && share <= c.atMost) addNeed(h, i, asleep ? c.asleep : c.awake);
+    }
   }
+  if (checkDeath(h, tick)) return;
 
   if (!h.actionDone) {
-    const reason = rollInterrupt(set.actions[h.action]!, h, rng);
+    const reason = rollInterrupt(set.actions[h.action]!, ctx);
     if (reason >= 0) {
       h.journal.pushInterrupt(tick, h.action, reason);
       h.actionDone = true;
@@ -136,8 +195,13 @@ export function stepHommi(
   }
 
   if (h.actionDone) {
-    const chosen = chooseAction(set, h, rng, hour);
-    h.journal.pushChoice(tick, chosen, set.scratch, activeModifiers(set.actions[chosen]!, h, hour));
+    const chosen = chooseAction(set, ctx, hour);
+    h.journal.pushChoice(
+      tick,
+      chosen,
+      set.scratch,
+      activeModifiers(set.actions[chosen]!, ctx, hour),
+    );
     h.action = chosen;
     h.actionDone = false;
     h.actionTicks = 0;
@@ -145,7 +209,9 @@ export function stepHommi(
 
   const a = set.actions[h.action]!;
   for (let i = 0; i < a.needIdx.length; i++) addNeed(h, a.needIdx[i]!, a.delta[i]!);
+  a.def.perform?.(ctx);
   h.actionTicks++;
+  if (checkDeath(h, tick)) return;
 
   const done = a.untilNeed >= 0 ? h.needs[a.untilNeed]! <= a.atMost : h.actionTicks >= a.fixedTicks;
   if (done) h.actionDone = true;
@@ -153,6 +219,21 @@ export function stepHommi(
 
 function addNeed(h: Hommi, i: number, delta: number): void {
   if (delta !== 0) h.needs[i] = clamp(h.needs[i]! + delta, 0, h.needMax[i]!);
+}
+
+/** Die if a need with `deathAtZero` has reached 0. The last action stays as it was. */
+function checkDeath(h: Hommi, tick: number): boolean {
+  for (let i = 0; i < NEEDS.length; i++) {
+    const cause = NEEDS[i]!.deathAtZero;
+    if (cause !== undefined && h.needs[i]! <= 0) {
+      h.alive = false;
+      h.diedAt = tick;
+      h.deathCause = cause;
+      h.actionDone = true;
+      return true;
+    }
+  }
+  return false;
 }
 
 // --- protocol -------------------------------------------------------------------------------------
@@ -169,6 +250,8 @@ export function hommiStateOf(h: Hommi, set: ActionSet = DEFAULT_ACTIONS): HommiS
     remaining: a && !h.actionDone ? remainingTicks(h, a) : 0,
     age: h.ageTicks / TICKS_PER_YEAR,
     needs: Array.from(h.needs),
+    carried: Array.from(h.inventory),
+    dead: h.alive ? null : { tick: h.diedAt, cause: h.deathCause ?? '' },
   };
 }
 

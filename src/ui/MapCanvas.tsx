@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { WorldInfo, WorldSnapshot } from '../shared/protocol';
 import { ACTION_CATEGORIES } from '../sim/content/actionCategories';
 import { hourOfTick, isNight } from '../sim/engine/time';
+import { totalCapacity, totalFood } from './foodView';
 import { categoryOf, dotColor, isAsleep } from './hommiView';
 import { useSimStore } from './store';
 
@@ -44,7 +45,7 @@ function layoutOf(world: WorldInfo, width: number, height: number): Layout {
   );
   const offX = (width - scale * world.mapWidth) / 2;
   const offY = (height - scale * world.mapHeight) / 2;
-  const maxCap = Math.max(...world.locations.map((l) => l.capacity), 1);
+  const maxCap = Math.max(...world.locations.map(totalCapacity), 1);
   // Denser worlds get smaller circles so they do not overlap.
   const density = Math.min(1, Math.sqrt(20 / Math.max(world.locations.length, 1)));
   const maxR = Math.max(MIN_RADIUS + 3, MAX_RADIUS * density);
@@ -60,6 +61,7 @@ function layoutOf(world: WorldInfo, width: number, height: number): Layout {
 function hommiMarks(world: WorldInfo, snapshot: WorldSnapshot, lay: Layout) {
   const byLocation = new Map<number, number[]>();
   snapshot.hommi.forEach((h, id) => {
+    if (h.dead) return; // the dead are not on the map
     const list = byLocation.get(h.location);
     if (list) list.push(id);
     else byLocation.set(h.location, [id]);
@@ -70,7 +72,7 @@ function hommiMarks(world: WorldInfo, snapshot: WorldSnapshot, lay: Layout) {
     const loc = world.locations[locId];
     if (!loc) continue;
     const [cx, cy] = lay.toScreen(loc.x, loc.y);
-    const r = lay.radius(loc.capacity);
+    const r = lay.radius(totalCapacity(loc));
     if (ids.length > MAX_DOTS) {
       const off = r * 0.7 + BADGE_R * 0.6;
       badges.push({ location: locId, x: cx + off, y: cy - off, ids });
@@ -149,11 +151,11 @@ export function MapCanvas() {
 
     for (const l of world.locations) {
       const [x, y] = lay.toScreen(l.x, l.y);
-      const r = lay.radius(l.capacity);
-      const food = snapshot?.food[l.id] ?? 0;
+      const r = lay.radius(totalCapacity(l));
+      const food = totalFood(snapshot, l.id);
       ctx.beginPath();
       ctx.arc(x, y, r, 0, Math.PI * 2);
-      ctx.fillStyle = fillColor(food / l.capacity);
+      ctx.fillStyle = fillColor(food / totalCapacity(l));
       ctx.fill();
       ctx.lineWidth = l.id === selected ? 3 : 1;
       ctx.strokeStyle = l.id === selected ? '#222' : '#7b8a74';
@@ -196,7 +198,7 @@ export function MapCanvas() {
       ctx.textBaseline = 'top';
       ctx.lineWidth = 3;
       ctx.strokeStyle = 'rgba(255,255,255,0.85)';
-      const ty = y + lay.radius(sel.capacity) + 4;
+      const ty = y + lay.radius(totalCapacity(sel)) + 4;
       ctx.strokeText(sel.name, x, ty);
       ctx.fillStyle = '#222';
       ctx.fillText(sel.name, x, ty);
@@ -229,7 +231,7 @@ export function MapCanvas() {
     for (const l of world.locations) {
       const [x, y] = lay.toScreen(l.x, l.y);
       const d = Math.hypot(px - x, py - y);
-      if (d <= lay.radius(l.capacity) + 6 && d < bestD) {
+      if (d <= lay.radius(totalCapacity(l)) + 6 && d < bestD) {
         best = l.id;
         bestD = d;
       }

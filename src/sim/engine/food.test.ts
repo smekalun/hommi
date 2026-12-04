@@ -54,19 +54,20 @@ describe('food growth', () => {
 
   it('in a running world stock stays within 0…capacity, no NaN, weather in range', () => {
     const w = createWorld(2024, { locationCount: 40, abundance: 'scarce' });
-    for (const l of w.locations) l.food = 0; // start from an emptied world
+    for (const l of w.locations) l.food.fill(0); // start from an emptied world
     for (let t = 0; t < 24 * 60; t++) {
       step(w);
       for (const l of w.locations) {
-        expect(Number.isNaN(l.food)).toBe(false);
-        expect(l.food).toBeGreaterThanOrEqual(0);
-        expect(l.food).toBeLessThanOrEqual(l.capacity);
+        expect(Number.isNaN(l.food[0]!)).toBe(false);
+        expect(l.food[0]!).toBeGreaterThanOrEqual(0);
+        expect(l.food[0]!).toBeLessThanOrEqual(l.capacity[0]!);
         expect(l.weather).toBeGreaterThanOrEqual(0.5);
         expect(l.weather).toBeLessThanOrEqual(1.5);
       }
     }
     // After 60 days an emptied world has visibly regrown.
-    const avgFill = w.locations.reduce((s, l) => s + l.food / l.capacity, 0) / w.locations.length;
+    const avgFill =
+      w.locations.reduce((s, l) => s + l.food[0]! / l.capacity[0]!, 0) / w.locations.length;
     expect(avgFill).toBeGreaterThan(0.5);
   });
 

@@ -29,9 +29,10 @@ export interface LocationInfo {
   name: string;
   x: number;
   y: number;
-  capacity: number;
-  /** Logistic growth rate, per day. */
-  growthRate: number;
+  /** Food capacity per food type (FOOD_TYPES order), units. */
+  capacity: number[];
+  /** Logistic growth rate per food type, per day. */
+  growthRate: number[];
   neighbors: NeighborInfo[];
 }
 
@@ -66,14 +67,18 @@ export interface HommiState {
   age: number;
   /** Need values in NEEDS order. */
   needs: number[];
+  /** Units carried per food type (FOOD_TYPES order). */
+  carried: number[];
+  /** Null while alive. `tick` — when the hommi died; `cause` — for the UI («от голода»). */
+  dead: { tick: number; cause: string } | null;
 }
 
 /** Changing part of the world: sent up to 10 times per second. */
 export interface WorldSnapshot {
   seed: number;
   tick: number;
-  /** Food stock per location, indexed by location id. */
-  food: number[];
+  /** Food stock per location (by id) and food type (FOOD_TYPES order), units. */
+  food: number[][];
   hommi: HommiState[];
   /** Decision log of the selected hommi (see the `select` command); missing if none is selected. */
   journal?: HommiJournal;

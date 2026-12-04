@@ -2,7 +2,7 @@ import type { UiToWorker, WorkerToUi } from '../shared/protocol';
 import { SIM_CONFIG } from './config';
 import { randomSeed } from './engine/rng';
 import { TickScheduler } from './engine/scheduler';
-import { createWorld, snapshotOf, step, worldInfoOf, type World } from './engine/world';
+import { allDead, createWorld, snapshotOf, step, worldInfoOf, type World } from './engine/world';
 
 /**
  * Runs the world in response to UI commands. Independent of the Worker API so it can be tested:
@@ -30,7 +30,8 @@ export class SimHost {
         this.post({ type: 'world', world: worldInfoOf(this.world) });
         break;
       case 'start':
-        this.running = true;
+        // Nobody is left: the world is over, only «Новый мир» helps.
+        this.running = !allDead(this.world);
         break;
       case 'pause':
         this.running = false;
@@ -51,7 +52,14 @@ export class SimHost {
     if (!this.running) return;
     const ticks = this.scheduler.advance(elapsedMs);
     if (ticks === 0) return;
-    for (let i = 0; i < ticks; i++) step(this.world);
+    for (let i = 0; i < ticks; i++) {
+      step(this.world);
+      if (allDead(this.world)) {
+        this.running = false;
+        this.scheduler.reset();
+        break;
+      }
+    }
     this.publish();
   }
 

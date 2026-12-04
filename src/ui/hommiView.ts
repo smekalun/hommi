@@ -2,6 +2,7 @@ import type { HommiState } from '../shared/protocol';
 import { ACTIONS, type ActionDef } from '../sim/content/actions';
 import { ACTION_CATEGORIES, type ActionCategoryDef } from '../sim/content/actionCategories';
 import { needIndex } from '../sim/content/needs';
+import { gameTimeOf } from '../sim/engine/time';
 import { sleepinessWord } from './words';
 
 const BY_ID = new Map(ACTIONS.map((a) => [a.id, a]));
@@ -24,6 +25,12 @@ export function isAsleep(state: HommiState): boolean {
 /** Short state in words for lists: «спит» or how awake the hommi is. */
 export function vigourWord(state: HommiState): string {
   return isAsleep(state) ? 'спит' : sleepinessWord(state.needs[SLEEPINESS] ?? 0);
+}
+
+/** «умер от голода, день 7» */
+export function deathWord(state: HommiState): string {
+  if (!state.dead) return '';
+  return `умер ${state.dead.cause}, день ${gameTimeOf(state.dead.tick).day}`;
 }
 
 /** Dot colour of a hommi; grey before the first tick. */

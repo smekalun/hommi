@@ -9,6 +9,8 @@ import { Rng } from './rng';
 import { hourOfTick } from './time';
 import { createWorld, snapshotOf, step, worldInfoOf } from './world';
 
+const NO_FOOD = { food: new Float64Array(1), capacity: new Float64Array(1) };
+
 const params = (hommiCount: number, spawnMode: 'together' | 'scattered' = 'together') => ({
   locationCount: 20,
   abundance: 'normal' as const,
@@ -118,7 +120,7 @@ describe('sleep and rest', () => {
     const w = createWorld(5, params(10));
     expect(hourOfTick(0)).toBe(SIM_CONFIG.startHour);
     step(w);
-    for (const h of snapshotOf(w).hommi) expect(h.action).toBe('rest');
+    for (const h of snapshotOf(w).hommi) expect(h.action).not.toBe('sleep');
   });
 
   it('sleep lasts until sleepiness reaches 0 and restores stamina', () => {
@@ -132,7 +134,7 @@ describe('sleep and rest', () => {
     hommi.actionDone = false;
     let ticks = 0;
     while (!hommi.actionDone && ticks < 100) {
-      stepHommi(hommi, new Rng(ticks), ticks, 2);
+      stepHommi(hommi, new Rng(ticks), ticks, 2, NO_FOOD);
       ticks++;
     }
     expect(ticks).toBe(10);
@@ -147,7 +149,7 @@ describe('sleep and rest', () => {
     hommi.needs[st] = 10;
     hommi.action = ACTIONS.findIndex((a) => a.id === 'rest');
     hommi.actionDone = false;
-    stepHommi(hommi, new Rng(1), 0, 12);
+    stepHommi(hommi, new Rng(1), 0, 12, NO_FOOD);
     expect(hommi.needs[st]).toBe(15);
     expect(hommi.actionDone).toBe(true);
   });

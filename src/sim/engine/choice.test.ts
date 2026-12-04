@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ACTIONS, type ActionDef } from '../content/actions';
+import { FOOD_TYPES } from '../content/food';
 import { NEEDS, needIndex, needMaxima } from '../content/needs';
 import { TRAITS, traitIndex } from '../content/traits';
 import {
@@ -24,16 +25,41 @@ const SLEEP = ACTIONS.findIndex((a) => a.id === 'sleep');
 const NIGHT = 23;
 const DAY = 12;
 
-/** An average hommi (all traits 5.5) in the fresh state, with optional need overrides. */
-function subject(needs: Record<string, number> = {}, traits: Record<string, number> = {}) {
+/**
+ * An average hommi (all traits 5.5) in the fresh state, with optional need overrides, empty-handed,
+ * in a location without food.
+ */
+function subject(
+  needs: Record<string, number> = {},
+  traits: Record<string, number> = {},
+  seed = 12345,
+): ChoiceSubject {
   const t = new Float64Array(TRAITS.length).fill(5.5);
   for (const [id, v] of Object.entries(traits)) t[traitIndex(id)] = v;
   const needMax = needMaxima(t);
   const n = new Float64Array(NEEDS.length);
   NEEDS.forEach((d, i) => (n[i] = d.start === 'max' ? needMax[i]! : 0));
   for (const [id, v] of Object.entries(needs)) n[needIndex(id)] = v;
-  return { needs: n, needMax, traits: t } satisfies ChoiceSubject;
+  return {
+    hommi: {
+      needs: n,
+      needMax,
+      traits: t,
+      inventory: new Float64Array(FOOD_TYPES.length),
+      carryMax: 60,
+    },
+    here: {
+      food: new Float64Array(FOOD_TYPES.length),
+      capacity: new Float64Array(FOOD_TYPES.length),
+    },
+    rng: new Rng(seed),
+  };
 }
+
+const NO_FOOD = {
+  food: new Float64Array(FOOD_TYPES.length),
+  capacity: new Float64Array(FOOD_TYPES.length),
+};
 
 function frequencies(
   defs: readonly ActionDef[],
@@ -43,9 +69,8 @@ function frequencies(
   temperature?: number,
 ) {
   const set = compileActions(defs);
-  const rng = new Rng(12345);
   const counts = new Array<number>(defs.length).fill(0);
-  for (let i = 0; i < trials; i++) counts[chooseAction(set, s, rng, hour, temperature)]!++;
+  for (let i = 0; i < trials; i++) counts[chooseAction(set, s, hour, temperature)]!++;
   return counts.map((c) => c / trials);
 }
 
@@ -98,12 +123,12 @@ describe('desire weight and choice', () => {
     expect(desireWeightOf(a, subject({}, { diligence: 5.5 }), DAY)).toBeCloseTo(5);
   });
 
-  it('«Сильный голод» lowers the sleep weight smoothly from 10% satiety to ×0.3 at 0', () => {
+  it('«Сильный голод» lowers the sleep weight smoothly from 10% satiety to ×0.01 at 0', () => {
     const sleep = DEFAULT_ACTIONS.actions[SLEEP]!;
     const w = (satiety: number) => desireWeightOf(sleep, subject({ sleepiness: 18, satiety }), 23);
     expect(w(10) / w(100)).toBeCloseTo(1);
-    expect(w(0) / w(100)).toBeCloseTo(0.3);
-    expect(w(5) / w(100)).toBeGreaterThan(0.3);
+    expect(w(0) / w(100)).toBeCloseTo(0.01);
+    expect(w(5) / w(100)).toBeGreaterThan(0.01);
     expect(w(5) / w(100)).toBeLessThan(1);
     expect(w(1)).toBeLessThan(w(3));
     const hungry = subject({ sleepiness: 18, satiety: 0 });
@@ -128,7 +153,7 @@ describe('desire weight and choice', () => {
 
 describe('interrupts', () => {
   const hunger = DEFAULT_ACTIONS.actions[SLEEP]!.interrupts[0]!;
-  const p = (satiety: number) => interruptChance(hunger, subject({ satiety }));
+  const p = (satiety: number) => interruptChance(hunger, subject({ satiety }).hommi);
 
   it('the sharper the hunger, the higher the chance to wake up; ~0 from 10% satiety', () => {
     expect(p(0)).toBeCloseTo(0.02, 10);
@@ -166,14 +191,14 @@ describe('interrupts', () => {
     hommi.action = 0;
     hommi.actionDone = false;
     const rng = new Rng(2);
-    stepHommi(hommi, rng, 0, NIGHT, set);
-    stepHommi(hommi, rng, 1, NIGHT, set);
+    stepHommi(hommi, rng, 0, NIGHT, NO_FOOD, set);
+    stepHommi(hommi, rng, 1, NIGHT, NO_FOOD, set);
     expect(hommi.action).toBe(0);
     expect(hommi.needs[STAMINA]).toBe(30);
     expect(hommi.needs[SLEEPINESS]).toBe(16);
 
     hommi.needs[SATIETY] = 0;
-    stepHommi(hommi, rng, 2, NIGHT, set);
+    stepHommi(hommi, rng, 2, NIGHT, NO_FOOD, set);
     expect(hommi.action).toBe(1); // rest, done in the same tick
     expect(hommi.needs[STAMINA]).toBe(35);
     // Sleep progress kept; the drift of this tick was taken while still asleep (no +1).
@@ -196,14 +221,19 @@ describe('strong hunger in a world without food', () => {
         hommiCount: 100,
         spawnMode: 'scattered',
       });
-      // Days 1–3: fed; from day 7: everyone at satiety 0 (it reaches 0 after ~4 days).
-      for (let t = 0; t < 24 * 20; t++) {
+      for (const l of w.locations) {
+        l.food.fill(0);
+        l.capacity.fill(0);
+      }
+      // Days 1–3: fed; after 100 hours everyone is at satiety 0, until starvation (~day 6–7).
+      for (let t = 0; t < 24 * 8; t++) {
         const hour = hourOfTick(w.tick);
-        const grp = t < 72 ? fed : t >= 144 ? hungry : null;
+        const grp = t < 72 ? fed : t >= 101 ? hungry : null;
         const before = grp ? w.hommis.map((h) => !h.actionDone && h.action === SLEEP) : [];
         step(w);
         if (!grp) continue;
         w.hommis.forEach((h, i) => {
+          if (!h.alive) return;
           grp.hours++;
           grp.sleepiness += h.needs[SLEEPINESS]!;
           if (h.action === SLEEP) {
@@ -244,7 +274,7 @@ describe('registry extension', () => {
           { kind: 'timeOfDay', night: 0.1, day: 1 },
           { kind: 'need', label: 'Усталость', need: 'stamina', from: 0.5, to: 0.1, factor: 0.5 },
         ],
-        available: (ctx) => ctx.needs[SATIETY]! > 20,
+        available: (ctx) => ctx.hommi.needs[SATIETY]! > 20,
         interrupts: [
           { label: 'сон', chance: 0.5, curve: { need: 'sleepiness', center: 0.4, width: 0.05 } },
         ],
@@ -256,7 +286,7 @@ describe('registry extension', () => {
     const seen = new Set<number>();
     for (let t = 0; t < 24 * 30; t++) {
       for (const h of hommis) {
-        stepHommi(h, rng, t, hourOfTick(t), set);
+        stepHommi(h, rng, t, hourOfTick(t), NO_FOOD, set);
         seen.add(h.action);
         for (let i = 0; i < NEEDS.length; i++) {
           const v = h.needs[i]!;
@@ -264,7 +294,8 @@ describe('registry extension', () => {
         }
       }
     }
-    expect(seen).toEqual(new Set([0, 1, 2]));
+    expect(seen.has(defs.length - 1)).toBe(true); // the new action was chosen
+    expect(seen.size).toBeGreaterThanOrEqual(4);
     const entries = hommis[0]!.journal.entries(set);
     expect(entries.length).toBe(20);
   });
@@ -296,9 +327,11 @@ describe('decision log', () => {
     step(w);
     const entries = w.hommis[0]!.journal.entries(DEFAULT_ACTIONS);
     expect(entries).toHaveLength(1);
-    expect(entries[0]).toMatchObject({ tick: 0, kind: 'choice', action: 'rest', modifiers: [] });
+    expect(entries[0]).toMatchObject({ tick: 0, kind: 'choice' });
     if (entries[0]!.kind === 'choice') {
-      expect(entries[0]!.options.map((o) => o.action)).toEqual(['rest', 'sleep']);
+      // Nothing to eat yet: «Еда» is not an option.
+      const options = entries[0]!.options.map((o) => o.action).sort();
+      expect(options).toEqual(['forage', 'rest', 'sleep']);
     }
   });
 });

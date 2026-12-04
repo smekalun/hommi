@@ -1,8 +1,11 @@
+import type { Rng } from '../engine/rng';
 import type { DesireId } from './desireScale';
+import { canCarryMore, eat, forage } from './foraging';
+import { needIndex } from './needs';
 
 /**
  * Actions (spec 4.3, 4.4). A new action is a new entry here: the engine applies `effects`, checks the
- * end condition, computes the desire weight and rolls interrupts generically.
+ * end condition, computes the desire weight, rolls interrupts and calls `perform` generically.
  *
  * Desire weight = base weight (verbal scale) × curves × modifiers. The chance to choose an action is
  * proportional to weight^(1/T), see CHOICE_CONFIG.temperature.
@@ -35,6 +38,11 @@ export interface ActionDef {
    * its chance; on success the action ends with the effect accumulated so far.
    */
   interrupts?: readonly InterruptDef[];
+  /**
+   * Outcome beyond `effects`, run on every tick of the action after the effects: random finds,
+   * moving food between the location and the inventory…
+   */
+  perform?: (ctx: ActionContext) => void;
 }
 
 /**
@@ -51,16 +59,31 @@ export interface CurveDef {
   falling?: boolean;
 }
 
+/**
+ * Smooth step between two shares: ×1 at `from` or beyond, ×factor at `to` or beyond. In between the
+ * multiplier changes geometrically (×1 → ×10 → ×100 at equal steps), because weights span orders of
+ * magnitude. Shown in the log only while it is not ×1.
+ */
+interface StepModifier {
+  label: string;
+  need: string;
+  from: number;
+  to: number;
+  factor: number;
+}
+
 export type ModifierDef =
   /** ×(1 + perPoint·(trait − mean)), see CHOICE_CONFIG.trait. UI name: the trait's label. */
   | { kind: 'trait'; trait: string }
   /** ×night at night, ×day otherwise. UI names: «Ночь» / «День». */
   | { kind: 'timeOfDay'; night: number; day: number }
+  /** Step by the need's share of its maximum. */
+  | ({ kind: 'need' } & StepModifier)
   /**
-   * ×1 while the need's share is at `from` or beyond, ×factor at `to` or beyond, a smooth step in
-   * between. Shown in the log only while it is not ×1.
+   * Step by the need's share counting food carried that restores it: «satiety + what is in the
+   * pocket». May exceed 1.
    */
-  | { kind: 'need'; label: string; need: string; from: number; to: number; factor: number };
+  | ({ kind: 'supply' } & StepModifier);
 
 export interface InterruptDef {
   /** UI name of the reason: «Проснулся: сильный голод» uses «сильный голод». */
@@ -70,12 +93,31 @@ export interface InterruptDef {
   curve: CurveDef;
 }
 
-/** What `available` may look at. Grows with features (inventory, location…). */
-export interface ActionContext {
+/** The hommi as actions see it. */
+export interface HommiView {
   readonly needs: Float64Array;
   readonly needMax: Float64Array;
   readonly traits: Float64Array;
+  /** Units carried per food type (FOOD_TYPES order). */
+  readonly inventory: Float64Array;
+  /** Carrying capacity by weight. */
+  readonly carryMax: number;
 }
+
+/** The hommi's location as actions see it. Arrays are per food type. */
+export interface LocationView {
+  readonly food: Float64Array;
+  readonly capacity: Float64Array;
+}
+
+/** What `available` and `perform` work with. Typed arrays may be changed by `perform`. */
+export interface ActionContext {
+  hommi: HommiView;
+  here: LocationView;
+  rng: Rng;
+}
+
+const STAMINA = needIndex('stamina');
 
 /** Strong hunger: satiety below 10% of the maximum, at full strength at 0. */
 const STRONG_HUNGER_FROM = 0.1;
@@ -93,14 +135,17 @@ export const ACTIONS: readonly ActionDef[] = [
     curves: [{ need: 'sleepiness', center: 0.36, width: 0.025 }],
     modifiers: [
       { kind: 'timeOfDay', night: 1.5, day: 0.2 },
+      // A starving hommi keeps awake hoping to find food…
       {
         kind: 'need',
         label: 'Сильный голод',
         need: 'satiety',
         from: STRONG_HUNGER_FROM,
         to: 0,
-        factor: 0.3,
+        factor: 0.01,
       },
+      // …until a day or two without sleep outweighs even the hunger (sleepiness 24 → 48).
+      { kind: 'need', label: 'Валится с ног', need: 'sleepiness', from: 0.5, to: 1, factor: 1e5 },
     ],
     interrupts: [
       {
@@ -119,6 +164,37 @@ export const ACTIONS: readonly ActionDef[] = [
     effects: { stamina: 5 },
     duration: { ticks: 1 },
     desire: 'whyNot',
+    modifiers: [{ kind: 'need', label: 'Нет сил', need: 'stamina', from: 0.4, to: 0, factor: 10 }],
+  },
+  {
+    id: 'forage',
+    label: 'Поиск еды',
+    category: 'work',
+    sleeping: false,
+    effects: { stamina: -10 },
+    duration: { ticks: 1 },
+    desire: 'whyNot',
+    modifiers: [
+      { kind: 'trait', trait: 'diligence' },
+      { kind: 'timeOfDay', night: 0.1, day: 1 },
+      // Hunger not covered by the food in the pocket: a fed hommi with an empty pocket still
+      // gathers in advance, a hungry one with nothing to eat searches at all costs.
+      { kind: 'supply', label: 'Голод', need: 'satiety', from: 1.5, to: 0, factor: 200 },
+    ],
+    available: (ctx) => ctx.hommi.needs[STAMINA]! >= 10 && canCarryMore(ctx),
+    perform: forage,
+  },
+  {
+    id: 'eat',
+    label: 'Еда',
+    category: 'recovery',
+    sleeping: false,
+    effects: {},
+    duration: { ticks: 1 },
+    desire: 'unlikely',
+    modifiers: [{ kind: 'need', label: 'Голод', need: 'satiety', from: 0.8, to: 0, factor: 3800 }],
+    available: (ctx) => ctx.hommi.inventory.some((n) => n >= 1),
+    perform: eat,
   },
 ];
 
