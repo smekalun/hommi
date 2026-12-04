@@ -1,7 +1,7 @@
 ---
 id: F-006
 title: Еда — поиск, еда, голод и смерть от голода
-status: review
+status: done
 priority: high
 ---
 
