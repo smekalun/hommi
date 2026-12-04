@@ -1,7 +1,7 @@
 ---
 id: F-005
 title: Выбор действия, журнал решений, прерывание действий
-status: review
+status: done
 priority: high
 ---
 
