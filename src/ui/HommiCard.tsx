@@ -1,10 +1,11 @@
 import { NEEDS } from '../sim/content/needs';
 import { TRAITS } from '../sim/content/traits';
+import { DecisionLog } from './DecisionLog';
 import { actionOf, dotColor, isAsleep } from './hommiView';
 import { useSimStore } from './store';
 import { hoursWord, needWord, traitWord, yearsWord } from './words';
 
-/** Card of the selected hommi: traits, needs, current action. */
+/** Card of the selected hommi: traits, needs, current action, decision log. */
 export function HommiCard({ id }: { id: number }) {
   const world = useSimStore((s) => s.world);
   const snapshot = useSimStore((s) => s.snapshot);
@@ -73,6 +74,8 @@ export function HommiCard({ id }: { id: number }) {
           );
         })}
       </ul>
+
+      <DecisionLog id={id} />
     </aside>
   );
 }

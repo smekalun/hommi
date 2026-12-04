@@ -80,9 +80,17 @@ export const HOMMI_CONFIG = {
   defaultSpawnMode: 'together' satisfies SpawnMode,
   /** Starting age, years. */
   startAge: { mean: 30, sd: 8, min: 15, max: 50 } satisfies NormalParams,
+} as const;
+
+/** Action choice (spec 4.4, F-005). */
+export const CHOICE_CONFIG = {
   /**
-   * TEMPORARY action choice (F-004, replaced by F-005): every awake tick a hommi falls asleep with
-   * probability `logistic((sleepiness − center) / width) × day/night multiplier`, otherwise rests.
+   * Temperature T: the chance to choose an action is proportional to weight^(1/T). T = 1 — the chance
+   * equals the share of the weight; T > 1 — more random; T < 1 — more "rational".
    */
-  sleepOnset: { center: 16, width: 2, nightMultiplier: 1.5, dayMultiplier: 0.2 },
+  temperature: 1,
+  /** Trait modifier ×(1 + perPoint·(trait − mean)): 1 → ×0.55, 10 → ×1.45. */
+  trait: { mean: 5.5, perPoint: 0.1 },
+  /** Decision log entries kept per hommi. */
+  journalSize: 20,
 } as const;

@@ -1,0 +1,267 @@
+import { CHOICE_CONFIG } from '../config';
+import {
+  ACTIONS,
+  type ActionContext,
+  type ActionDef,
+  type CurveDef,
+  type ModifierDef,
+} from '../content/actions';
+import { desireWeight } from '../content/desireScale';
+import { needIndex } from '../content/needs';
+import { TRAITS, traitIndex } from '../content/traits';
+import { chance, weightedIndex } from './random';
+import type { Rng } from './rng';
+import { isNight } from './time';
+
+/**
+ * Action choice (spec 4.4, D-005, D-009): desire weight = base × curves × modifiers, the chance to
+ * choose ∝ weight^(1/T); and interrupts of multi-tick actions. The action registry is compiled once
+ * into need/trait indices, so a tick does no lookups and no allocations.
+ */
+
+/** What the choice reads from a hommi. */
+export interface ChoiceSubject extends ActionContext {
+  readonly needs: Float64Array;
+  readonly needMax: Float64Array;
+  readonly traits: Float64Array;
+}
+
+interface CompiledCurve {
+  need: number;
+  center: number;
+  width: number;
+  /** +1 rising, −1 falling. */
+  sign: number;
+  /** Value of the raw logistic at the extreme end: the curve is divided by it. */
+  norm: number;
+}
+
+type ModKind = ModifierDef['kind'];
+
+interface CompiledModifier {
+  kind: ModKind;
+  /** Trait or need index. */
+  index: number;
+  night: number;
+  day: number;
+  from: number;
+  to: number;
+  factor: number;
+  label: string;
+}
+
+interface CompiledInterrupt {
+  label: string;
+  chance: number;
+  curve: CompiledCurve;
+}
+
+export interface CompiledAction {
+  def: ActionDef;
+  needIdx: Int32Array;
+  delta: Float64Array;
+  fixedTicks: number;
+  /** For "until a need falls to atMost" actions: the need index, otherwise -1. */
+  untilNeed: number;
+  atMost: number;
+  base: number;
+  curves: readonly CompiledCurve[];
+  modifiers: readonly CompiledModifier[];
+  interrupts: readonly CompiledInterrupt[];
+}
+
+/** A compiled action registry. The world uses DEFAULT_ACTIONS; tests may build their own. */
+export interface ActionSet {
+  actions: readonly CompiledAction[];
+  /** Reusable buffer for weights during a choice. */
+  scratch: Float64Array;
+}
+
+export function compileActions(defs: readonly ActionDef[]): ActionSet {
+  const actions = defs.map((def): CompiledAction => {
+    const entries = Object.entries(def.effects);
+    const d = def.duration;
+    if ((def.modifiers?.length ?? 0) > 32) throw new Error(`Too many modifiers: ${def.id}`);
+    return {
+      def,
+      needIdx: Int32Array.from(entries.map(([id]) => needIndex(id))),
+      delta: Float64Array.from(entries.map(([, v]) => v)),
+      fixedTicks: 'ticks' in d ? d.ticks : 0,
+      untilNeed: 'untilNeed' in d ? needIndex(d.untilNeed) : -1,
+      atMost: 'untilNeed' in d ? d.atMost : 0,
+      base: desireWeight(def.desire),
+      curves: (def.curves ?? []).map(compileCurve),
+      modifiers: (def.modifiers ?? []).map(compileModifier),
+      interrupts: (def.interrupts ?? []).map((i) => ({
+        label: i.label,
+        chance: i.chance,
+        curve: compileCurve(i.curve),
+      })),
+    };
+  });
+  return { actions, scratch: new Float64Array(actions.length) };
+}
+
+function compileCurve(c: CurveDef): CompiledCurve {
+  const sign = c.falling ? -1 : 1;
+  const extreme = c.falling ? 0 : 1;
+  return {
+    need: needIndex(c.need),
+    center: c.center,
+    width: c.width,
+    sign,
+    norm: logistic((sign * (extreme - c.center)) / c.width),
+  };
+}
+
+function compileModifier(m: ModifierDef): CompiledModifier {
+  const base = { night: 1, day: 1, from: 0, to: 0, factor: 1, index: -1 };
+  switch (m.kind) {
+    case 'trait': {
+      const index = traitIndex(m.trait);
+      return { ...base, kind: 'trait', index, label: TRAITS[index]!.label };
+    }
+    case 'timeOfDay':
+      return { ...base, kind: 'timeOfDay', night: m.night, day: m.day, label: '' };
+    case 'need':
+      return {
+        ...base,
+        kind: 'need',
+        index: needIndex(m.need),
+        from: m.from,
+        to: m.to,
+        factor: m.factor,
+        label: m.label,
+      };
+  }
+}
+
+export const DEFAULT_ACTIONS: ActionSet = compileActions(ACTIONS);
+
+// --- curves and modifiers -------------------------------------------------------------------------
+
+function logistic(x: number): number {
+  return 1 / (1 + Math.exp(-x));
+}
+
+function share(h: ChoiceSubject, need: number): number {
+  const max = h.needMax[need]!;
+  return max > 0 ? h.needs[need]! / max : 0;
+}
+
+function curveValue(c: CompiledCurve, s: number): number {
+  return logistic((c.sign * (s - c.center)) / c.width) / c.norm;
+}
+
+function modifierFactor(m: CompiledModifier, h: ChoiceSubject, hour: number): number {
+  switch (m.kind) {
+    case 'trait': {
+      const { mean, perPoint } = CHOICE_CONFIG.trait;
+      return Math.max(0, 1 + perPoint * (h.traits[m.index]! - mean));
+    }
+    case 'timeOfDay':
+      return isNight(hour) ? m.night : m.day;
+    case 'need': {
+      const t = clamp01((m.from - share(h, m.index)) / (m.from - m.to));
+      return 1 + (m.factor - 1) * t * t * (3 - 2 * t);
+    }
+  }
+}
+
+function clamp01(x: number): number {
+  return x < 0 ? 0 : x > 1 ? 1 : x;
+}
+
+/** Desire weight of an action for a hommi at an hour; 0 if the action is not available. */
+export function desireWeightOf(a: CompiledAction, h: ChoiceSubject, hour: number): number {
+  if (a.def.available && !a.def.available(h)) return 0;
+  let w = a.base;
+  for (let i = 0; i < a.curves.length; i++) {
+    const c = a.curves[i]!;
+    w *= curveValue(c, share(h, c.need));
+  }
+  for (let i = 0; i < a.modifiers.length; i++) w *= modifierFactor(a.modifiers[i]!, h, hour);
+  return w;
+}
+
+/**
+ * Bit mask of the modifiers shown in the log for an action: time of day always, others while they
+ * change the weight.
+ */
+export function activeModifiers(a: CompiledAction, h: ChoiceSubject, hour: number): number {
+  let mask = 0;
+  for (let i = 0; i < a.modifiers.length; i++) {
+    const m = a.modifiers[i]!;
+    if (m.kind === 'timeOfDay' || Math.abs(modifierFactor(m, h, hour) - 1) > 1e-9) {
+      mask |= 1 << i;
+    }
+  }
+  return mask;
+}
+
+/** UI names of the modifiers in a mask, for an entry made at the given hour. */
+export function modifierLabels(a: CompiledAction, mask: number, hour: number): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < a.modifiers.length; i++) {
+    if (!(mask & (1 << i))) continue;
+    const m = a.modifiers[i]!;
+    out.push(m.kind === 'timeOfDay' ? (isNight(hour) ? 'Ночь' : 'День') : m.label);
+  }
+  return out;
+}
+
+/** Choice weight from a desire weight: weight^(1/T). */
+export function choiceWeight(weight: number, temperature: number): number {
+  if (!(weight > 0)) return 0;
+  return temperature === 1 ? weight : Math.pow(weight, 1 / temperature);
+}
+
+/**
+ * Fill `set.scratch` with desire weights of every action and pick one with chance ∝ weight^(1/T).
+ * Returns the index; the weights stay in `set.scratch` for the decision log.
+ */
+export function chooseAction(
+  set: ActionSet,
+  h: ChoiceSubject,
+  rng: Rng,
+  hour: number,
+  temperature: number = CHOICE_CONFIG.temperature,
+): number {
+  const w = set.scratch;
+  const n = set.actions.length;
+  for (let i = 0; i < n; i++) w[i] = desireWeightOf(set.actions[i]!, h, hour);
+  let picked: number;
+  if (temperature === 1) {
+    picked = weightedIndex(rng, w);
+  } else {
+    // Rare path (T ≠ 1): transform into a second buffer, keep raw weights for the log.
+    const t = transformed(set, n);
+    for (let i = 0; i < n; i++) t[i] = choiceWeight(w[i]!, temperature);
+    picked = weightedIndex(rng, t);
+  }
+  if (picked >= 0) return picked;
+  // No positive weight (every action unavailable or "never" rounded to 0): the first action that
+  // has no availability condition.
+  const fallback = set.actions.findIndex((a) => !a.def.available);
+  return fallback >= 0 ? fallback : 0;
+}
+
+const transformedBuffers = new WeakMap<ActionSet, Float64Array>();
+function transformed(set: ActionSet, n: number): Float64Array {
+  let b = transformedBuffers.get(set);
+  if (!b) transformedBuffers.set(set, (b = new Float64Array(n)));
+  return b;
+}
+
+/** Chance per tick of one interrupt condition. */
+export function interruptChance(i: CompiledInterrupt, h: ChoiceSubject): number {
+  return i.chance * curveValue(i.curve, share(h, i.curve.need));
+}
+
+/** Roll every interrupt condition of a running action; index of the one that fired, or -1. */
+export function rollInterrupt(a: CompiledAction, h: ChoiceSubject, rng: Rng): number {
+  for (let i = 0; i < a.interrupts.length; i++) {
+    if (chance(rng, interruptChance(a.interrupts[i]!, h))) return i;
+  }
+  return -1;
+}

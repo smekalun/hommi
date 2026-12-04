@@ -14,3 +14,9 @@ worker.onmessage = (e: MessageEvent<WorkerToUi>) => {
 export function send(msg: UiToWorker): void {
   worker.postMessage(msg);
 }
+
+// The worker includes the decision log of the selected hommi in its snapshots.
+useSimStore.subscribe((state, prev) => {
+  if (state.selectedHommi !== prev.selectedHommi)
+    send({ type: 'select', hommi: state.selectedHommi });
+});

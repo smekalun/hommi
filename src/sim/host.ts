@@ -11,6 +11,8 @@ import { createWorld, snapshotOf, step, worldInfoOf, type World } from './engine
 export class SimHost {
   private world: World;
   private running = false;
+  /** Hommi whose decision log goes into snapshots. */
+  private selectedHommi: number | null = null;
   private readonly scheduler: TickScheduler;
 
   constructor(private readonly post: (msg: WorkerToUi) => void) {
@@ -23,6 +25,7 @@ export class SimHost {
       case 'init':
         this.world = createWorld(msg.params.seed ?? randomSeed(), msg.params);
         this.running = false;
+        this.selectedHommi = null;
         this.scheduler.reset();
         this.post({ type: 'world', world: worldInfoOf(this.world) });
         break;
@@ -35,6 +38,9 @@ export class SimHost {
         break;
       case 'setSpeed':
         if (msg.speed > 0 && Number.isFinite(msg.speed)) this.scheduler.speed = msg.speed;
+        break;
+      case 'select':
+        this.selectedHommi = msg.hommi;
         break;
     }
     this.publish();
@@ -52,7 +58,7 @@ export class SimHost {
   private publish(): void {
     this.post({
       type: 'snapshot',
-      snapshot: snapshotOf(this.world),
+      snapshot: snapshotOf(this.world, this.selectedHommi),
       running: this.running,
       speed: this.scheduler.speed,
     });

@@ -1,12 +1,19 @@
-import type { HommiInfo, HommiState, SpawnMode } from '../../shared/protocol';
-import { HOMMI_CONFIG, SIM_CONFIG } from '../config';
-import { ACTIONS, actionIndex, type ActionDef } from '../content/actions';
+import type { HommiInfo, HommiJournal, HommiState, SpawnMode } from '../../shared/protocol';
+import { CHOICE_CONFIG, HOMMI_CONFIG, SIM_CONFIG } from '../config';
 import { NAME_BLOCKLIST, NAME_ENDINGS, NAME_SHAPE, NAME_SYLLABLES } from '../content/hommiNames';
-import { NEEDS, needIndex, needMaxima } from '../content/needs';
+import { NEEDS, needMaxima } from '../content/needs';
 import { TRAITS } from '../content/traits';
+import {
+  activeModifiers,
+  chooseAction,
+  DEFAULT_ACTIONS,
+  rollInterrupt,
+  type ActionSet,
+  type CompiledAction,
+} from './choice';
+import { Journal } from './journal';
 import { chance, clamp, int, normal } from './random';
 import type { Rng } from './rng';
-import { isNight } from './time';
 
 export interface Hommi {
   id: number;
@@ -20,37 +27,15 @@ export interface Hommi {
   /** Need maxima in NEEDS order (derived from traits; traits do not change in MVP). */
   needMax: Float64Array;
   location: number;
-  /** Index in ACTIONS of the current action (or the last one, if `actionDone`); -1 before the first tick. */
+  /** Index in the action set of the current action (or the last one, if `actionDone`); -1 before the first tick. */
   action: number;
   /** The action has finished: on the next tick the hommi chooses a new one. */
   actionDone: boolean;
   /** Ticks already spent in the current action. */
   actionTicks: number;
+  /** Last decisions and interrupts. */
+  journal: Journal;
 }
-
-/** Action effects compiled to need indices once, so a tick does no lookups or allocations. */
-interface CompiledAction {
-  def: ActionDef;
-  needIdx: Int32Array;
-  delta: Float64Array;
-  fixedTicks: number;
-  /** For "until a need falls to atMost" actions: the need index, otherwise -1. */
-  untilNeed: number;
-  atMost: number;
-}
-
-const COMPILED: readonly CompiledAction[] = ACTIONS.map((def) => {
-  const entries = Object.entries(def.effects);
-  const d = def.duration;
-  return {
-    def,
-    needIdx: Int32Array.from(entries.map(([id]) => needIndex(id))),
-    delta: Float64Array.from(entries.map(([, v]) => v)),
-    fixedTicks: 'ticks' in d ? d.ticks : 0,
-    untilNeed: 'untilNeed' in d ? needIndex(d.untilNeed) : -1,
-    atMost: 'untilNeed' in d ? d.atMost : 0,
-  };
-});
 
 const TICKS_PER_YEAR = (SIM_CONFIG.hoursPerDay * SIM_CONFIG.daysPerYear) / SIM_CONFIG.hoursPerTick;
 
@@ -61,6 +46,7 @@ export function createHommis(
   count: number,
   locationCount: number,
   spawnMode: SpawnMode,
+  set: ActionSet = DEFAULT_ACTIONS,
 ): Hommi[] {
   const names = makeHommiNames(rng, count);
   const home = int(rng, 0, locationCount - 1);
@@ -88,6 +74,7 @@ export function createHommis(
       action: -1,
       actionDone: true,
       actionTicks: 0,
+      journal: new Journal(CHOICE_CONFIG.journalSize, set.actions.length),
     });
   }
   return hommis;
@@ -121,27 +108,42 @@ function pick<T>(rng: Rng, items: readonly T[]): T {
 
 // --- tick -----------------------------------------------------------------------------------------
 
-const SLEEP = actionIndex('sleep');
-const REST = actionIndex('rest');
-const SLEEPINESS = needIndex('sleepiness');
-
-/** One tick of a hommi: background drift → choose an action if idle → apply it → maybe finish it. */
-export function stepHommi(h: Hommi, rng: Rng, hour: number): void {
+/**
+ * One tick of a hommi: background drift → maybe interrupt the running action → choose a new action
+ * if idle → apply it → maybe finish it. `tick` is the world tick being played, `hour` its hour.
+ */
+export function stepHommi(
+  h: Hommi,
+  rng: Rng,
+  tick: number,
+  hour: number,
+  set: ActionSet = DEFAULT_ACTIONS,
+): void {
   h.ageTicks++;
 
-  const asleep = !h.actionDone && ACTIONS[h.action]!.sleeping;
+  const asleep = !h.actionDone && set.actions[h.action]!.def.sleeping;
   for (let i = 0; i < NEEDS.length; i++) {
     const d = NEEDS[i]!.drift;
     addNeed(h, i, asleep ? d.asleep : d.awake);
   }
 
+  if (!h.actionDone) {
+    const reason = rollInterrupt(set.actions[h.action]!, h, rng);
+    if (reason >= 0) {
+      h.journal.pushInterrupt(tick, h.action, reason);
+      h.actionDone = true;
+    }
+  }
+
   if (h.actionDone) {
-    h.action = chooseActionTemporary(h, rng, hour);
+    const chosen = chooseAction(set, h, rng, hour);
+    h.journal.pushChoice(tick, chosen, set.scratch, activeModifiers(set.actions[chosen]!, h, hour));
+    h.action = chosen;
     h.actionDone = false;
     h.actionTicks = 0;
   }
 
-  const a = COMPILED[h.action]!;
+  const a = set.actions[h.action]!;
   for (let i = 0; i < a.needIdx.length; i++) addNeed(h, a.needIdx[i]!, a.delta[i]!);
   h.actionTicks++;
 
@@ -153,29 +155,14 @@ function addNeed(h: Hommi, i: number, delta: number): void {
   if (delta !== 0) h.needs[i] = clamp(h.needs[i]! + delta, 0, h.needMax[i]!);
 }
 
-/**
- * TEMPORARY choice for F-004 (replaced by utility + softmax in F-005): fall asleep with a probability
- * that grows smoothly with sleepiness and is higher at night; otherwise rest.
- */
-export function chooseActionTemporary(h: Hommi, rng: Rng, hour: number): number {
-  return chance(rng, sleepOnsetChance(h.needs[SLEEPINESS]!, hour)) ? SLEEP : REST;
-}
-
-export function sleepOnsetChance(sleepiness: number, hour: number): number {
-  const c = HOMMI_CONFIG.sleepOnset;
-  const logistic = 1 / (1 + Math.exp(-(sleepiness - c.center) / c.width));
-  const mult = isNight(hour) ? c.nightMultiplier : c.dayMultiplier;
-  return clamp(logistic * mult, 0, 1);
-}
-
 // --- protocol -------------------------------------------------------------------------------------
 
 export function hommiInfoOf(h: Hommi): HommiInfo {
   return { id: h.id, name: h.name, traits: Array.from(h.traits), needMax: Array.from(h.needMax) };
 }
 
-export function hommiStateOf(h: Hommi): HommiState {
-  const a = h.action >= 0 ? COMPILED[h.action]! : undefined;
+export function hommiStateOf(h: Hommi, set: ActionSet = DEFAULT_ACTIONS): HommiState {
+  const a = h.action >= 0 ? set.actions[h.action]! : undefined;
   return {
     location: h.location,
     action: a ? a.def.id : null,
@@ -191,4 +178,8 @@ function remainingTicks(h: Hommi, a: CompiledAction): number {
   for (let i = 0; i < a.needIdx.length; i++) if (a.needIdx[i] === a.untilNeed) rate = a.delta[i]!;
   if (rate >= 0) return 0;
   return Math.max(0, Math.ceil((h.needs[a.untilNeed]! - a.atMost) / -rate));
+}
+
+export function hommiJournalOf(h: Hommi, set: ActionSet = DEFAULT_ACTIONS): HommiJournal {
+  return { hommi: h.id, entries: h.journal.entries(set) };
 }

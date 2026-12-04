@@ -4,7 +4,7 @@ import { ACTIONS } from '../content/actions';
 import { ACTION_CATEGORIES } from '../content/actionCategories';
 import { NEEDS, needIndex } from '../content/needs';
 import { TRAITS, traitIndex } from '../content/traits';
-import { createHommis, makeHommiNames, sleepOnsetChance, stepHommi } from './hommi';
+import { createHommis, makeHommiNames, stepHommi } from './hommi';
 import { Rng } from './rng';
 import { hourOfTick } from './time';
 import { createWorld, snapshotOf, step, worldInfoOf } from './world';
@@ -121,13 +121,6 @@ describe('sleep and rest', () => {
     for (const h of snapshotOf(w).hommi) expect(h.action).toBe('rest');
   });
 
-  it('sleep onset chance grows with sleepiness and is higher at night', () => {
-    expect(sleepOnsetChance(5, 12)).toBeLessThan(0.01);
-    expect(sleepOnsetChance(16, 12)).toBeLessThan(sleepOnsetChance(16, 23));
-    expect(sleepOnsetChance(12, 23)).toBeLessThan(sleepOnsetChance(18, 23));
-    expect(sleepOnsetChance(40, 23)).toBe(1);
-  });
-
   it('sleep lasts until sleepiness reaches 0 and restores stamina', () => {
     const [h] = createHommis(new Rng(3), 1, 1, 'together');
     const hommi = h!;
@@ -139,7 +132,7 @@ describe('sleep and rest', () => {
     hommi.actionDone = false;
     let ticks = 0;
     while (!hommi.actionDone && ticks < 100) {
-      stepHommi(hommi, new Rng(ticks), 2);
+      stepHommi(hommi, new Rng(ticks), ticks, 2);
       ticks++;
     }
     expect(ticks).toBe(10);
@@ -154,27 +147,32 @@ describe('sleep and rest', () => {
     hommi.needs[st] = 10;
     hommi.action = ACTIONS.findIndex((a) => a.id === 'rest');
     hommi.actionDone = false;
-    stepHommi(hommi, new Rng(1), 12);
+    stepHommi(hommi, new Rng(1), 0, 12);
     expect(hommi.needs[st]).toBe(15);
     expect(hommi.actionDone).toBe(true);
   });
 
-  it('100 hommi × 30 days: 7–9 hours of sleep per day, ≥ 70% of it at 21:00–07:00', () => {
-    const w = createWorld(2024, params(100, 'scattered'));
-    const days = 30;
+  it('1000 hommi × first 3 days: 7–9 hours of sleep per day, ≥ 70% of it at 21:00–07:00', () => {
+    // Hunger does not act yet: satiety stays above 25% for the first 3 days.
+    const days = 3;
     let sleepHours = 0;
     let nightSleepHours = 0;
-    for (let t = 0; t < days * 24; t++) {
-      const hour = hourOfTick(w.tick);
-      step(w);
-      // After a step, `action` is the action done during that tick.
-      for (const h of w.hommis) {
-        if (!ACTIONS[h.action]!.sleeping) continue;
-        sleepHours++;
-        if (hour >= 21 || hour < 7) nightSleepHours++;
+    let total = 0;
+    for (let seed = 1; seed <= 10; seed++) {
+      const w = createWorld(2024 + seed, params(100, 'scattered'));
+      total += w.hommis.length;
+      for (let t = 0; t < days * 24; t++) {
+        const hour = hourOfTick(w.tick);
+        step(w);
+        // After a step, `action` is the action done during that tick.
+        for (const h of w.hommis) {
+          if (!ACTIONS[h.action]!.sleeping) continue;
+          sleepHours++;
+          if (hour >= 21 || hour < 7) nightSleepHours++;
+        }
       }
     }
-    const perDay = sleepHours / (100 * days);
+    const perDay = sleepHours / (total * days);
     expect(perDay).toBeGreaterThan(7);
     expect(perDay).toBeLessThan(9);
     expect(nightSleepHours / sleepHours).toBeGreaterThanOrEqual(0.7);

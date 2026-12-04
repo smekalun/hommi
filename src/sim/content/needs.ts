@@ -41,7 +41,8 @@ export const NEEDS: readonly NeedDef[] = [
   {
     id: 'sleepiness',
     label: 'Сонливость',
-    // Upper bound is only a safety net: the sleep curve makes values above ~24 practically impossible.
+    // Upper bound is rarely reached, but the sleep curve takes sleepiness as a share of it: changing
+    // the maximum shifts when hommi fall asleep (see the sleep curve in actions.ts).
     max: { base: 48 },
     start: 'zero',
     drift: { awake: 1, asleep: 0 },

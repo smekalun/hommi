@@ -1,7 +1,14 @@
 import type { AbundanceId, WorldInfo, WorldParams, WorldSnapshot } from '../../shared/protocol';
 import { HOMMI_CONFIG, WORLD_CONFIG } from '../config';
 import { growFood } from './food';
-import { createHommis, hommiInfoOf, hommiStateOf, stepHommi, type Hommi } from './hommi';
+import {
+  createHommis,
+  hommiInfoOf,
+  hommiJournalOf,
+  hommiStateOf,
+  stepHommi,
+  type Hommi,
+} from './hommi';
 import { Rng } from './rng';
 import { hourOfTick } from './time';
 import { generateLocations } from './worldgen';
@@ -84,7 +91,9 @@ export function createWorld(
 export function step(world: World): void {
   const hour = hourOfTick(world.tick);
   growFood(world, hour === 0);
-  for (let i = 0; i < world.hommis.length; i++) stepHommi(world.hommis[i]!, world.rng, hour);
+  for (let i = 0; i < world.hommis.length; i++) {
+    stepHommi(world.hommis[i]!, world.rng, world.tick, hour);
+  }
   world.tick++;
 }
 
@@ -108,11 +117,15 @@ export function worldInfoOf(world: World): WorldInfo {
   };
 }
 
-export function snapshotOf(world: World): WorldSnapshot {
-  return {
+/** Changing part of the world; with the decision log of `selectedHommi`, if given. */
+export function snapshotOf(world: World, selectedHommi: number | null = null): WorldSnapshot {
+  const snapshot: WorldSnapshot = {
     seed: world.seed,
     tick: world.tick,
     food: world.locations.map((l) => l.food),
-    hommi: world.hommis.map(hommiStateOf),
+    hommi: world.hommis.map((h) => hommiStateOf(h)),
   };
+  const selected = selectedHommi !== null ? world.hommis[selectedHommi] : undefined;
+  if (selected) snapshot.journal = hommiJournalOf(selected);
+  return snapshot;
 }

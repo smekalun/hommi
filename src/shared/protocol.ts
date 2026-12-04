@@ -75,13 +75,53 @@ export interface WorldSnapshot {
   /** Food stock per location, indexed by location id. */
   food: number[];
   hommi: HommiState[];
+  /** Decision log of the selected hommi (see the `select` command); missing if none is selected. */
+  journal?: HommiJournal;
+}
+
+/** One option of a choice: desire weight and the chance it had to be chosen. */
+export interface JournalOption {
+  /** Action id. */
+  action: string;
+  weight: number;
+  /** 0…1; the chances of all options of a choice sum to 1. */
+  p: number;
+}
+
+/** A decision log entry: a new action was chosen, or the current one was interrupted. */
+export type JournalEntry =
+  | {
+      tick: number;
+      kind: 'choice';
+      /** Chosen action id. */
+      action: string;
+      /** Available options, most likely first. */
+      options: JournalOption[];
+      /** UI names of the modifiers that acted on the chosen action («Ночь», «Сильный голод»). */
+      modifiers: string[];
+    }
+  | {
+      tick: number;
+      kind: 'interrupt';
+      /** Interrupted action id. */
+      action: string;
+      /** UI name of the reason («сильный голод»). */
+      reason: string;
+    };
+
+export interface HommiJournal {
+  hommi: number;
+  /** Newest first. */
+  entries: JournalEntry[];
 }
 
 export type UiToWorker =
   | { type: 'init'; params: WorldParams }
   | { type: 'start' }
   | { type: 'pause' }
-  | { type: 'setSpeed'; speed: number };
+  | { type: 'setSpeed'; speed: number }
+  /** Which hommi's decision log to include in snapshots; null — none. */
+  | { type: 'select'; hommi: number | null };
 
 export type WorkerToUi =
   | { type: 'world'; world: WorldInfo }

@@ -87,4 +87,26 @@ describe('SimHost', () => {
     frames(host, 10);
     expect(messages.length - before).toBeLessThanOrEqual(10);
   });
+
+  it('snapshots carry the decision log of the selected hommi only', () => {
+    const { host, last } = setup();
+    host.handle({ type: 'init', params: params(1) });
+    host.handle({ type: 'setSpeed', speed: 10 });
+    host.handle({ type: 'start' });
+    frames(host, 10);
+    expect(last().snapshot.journal).toBeUndefined();
+
+    host.handle({ type: 'select', hommi: 3 });
+    expect(last().snapshot.journal?.hommi).toBe(3);
+    expect(last().snapshot.journal?.entries.length).toBeGreaterThan(0);
+    frames(host, 1);
+    expect(last().snapshot.journal?.hommi).toBe(3);
+
+    host.handle({ type: 'select', hommi: null });
+    expect(last().snapshot.journal).toBeUndefined();
+
+    host.handle({ type: 'select', hommi: 3 });
+    host.handle({ type: 'init', params: params(2) });
+    expect(last().snapshot.journal).toBeUndefined();
+  });
 });
