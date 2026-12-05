@@ -1,7 +1,7 @@
 ---
 id: F-007
 title: Переходы между локациями
-status: ready
+status: in-progress
 priority: normal
 ---
 
