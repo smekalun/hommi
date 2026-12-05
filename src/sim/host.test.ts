@@ -28,6 +28,8 @@ describe('SimHost', () => {
     expect(world?.locations).toHaveLength(12);
     expect(last().snapshot.tick).toBe(0);
     expect(last().snapshot.food).toHaveLength(12);
+    expect(world?.hommi).toHaveLength(10);
+    expect(last().snapshot.hommi).toHaveLength(10);
     expect(last().running).toBe(false);
   });
 
@@ -84,5 +86,48 @@ describe('SimHost', () => {
     const before = messages.length;
     frames(host, 10);
     expect(messages.length - before).toBeLessThanOrEqual(10);
+  });
+
+  it('snapshots carry the decision log of the selected hommi only', () => {
+    const { host, last } = setup();
+    host.handle({ type: 'init', params: params(1) });
+    host.handle({ type: 'setSpeed', speed: 10 });
+    host.handle({ type: 'start' });
+    frames(host, 10);
+    expect(last().snapshot.journal).toBeUndefined();
+
+    host.handle({ type: 'select', hommi: 3 });
+    expect(last().snapshot.journal?.hommi).toBe(3);
+    expect(last().snapshot.journal?.entries.length).toBeGreaterThan(0);
+    frames(host, 1);
+    expect(last().snapshot.journal?.hommi).toBe(3);
+
+    host.handle({ type: 'select', hommi: null });
+    expect(last().snapshot.journal).toBeUndefined();
+
+    host.handle({ type: 'select', hommi: 3 });
+    host.handle({ type: 'init', params: params(2) });
+    expect(last().snapshot.journal).toBeUndefined();
+  });
+
+  it('when everybody is dead the simulation pauses and does not start again', () => {
+    const { host, last } = setup();
+    host.handle({ type: 'init', params: { ...params(1), hommiCount: 2 } });
+    // Reach into the world through the protocol-free path: starve everybody right now.
+    const world = (host as unknown as { world: import('./engine/world').World }).world;
+    for (const h of world.hommis) {
+      h.needs.fill(0);
+    }
+    host.handle({ type: 'setSpeed', speed: 10 });
+    host.handle({ type: 'start' });
+    frames(host, 10);
+    expect(last().running).toBe(false);
+    expect(last().snapshot.hommi.every((h) => h.dead !== null)).toBe(true);
+    expect(last().snapshot.hommi[0]!.dead?.cause).toBe('от голода');
+    const tick = last().snapshot.tick;
+    host.handle({ type: 'start' });
+    frames(host, 10);
+    expect(last().running).toBe(false);
+    expect(last().snapshot.tick).toBe(tick);
   });
 });

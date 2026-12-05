@@ -1,4 +1,4 @@
-import type { AbundanceId } from '../shared/protocol';
+import type { AbundanceId, SpawnMode } from '../shared/protocol';
 
 /** Global simulation constants. Balance values live here or in content registries, never in engine code. */
 export const SIM_CONFIG = {
@@ -6,6 +6,11 @@ export const SIM_CONFIG = {
   hoursPerTick: 1,
   hoursPerDay: 24,
   daysPerYear: 365,
+  /** Hour of day at tick 0. */
+  startHour: 6,
+  /** Night is [nightStartHour, 24) ∪ [0, nightEndHour): more wish to sleep, darker map. */
+  nightStartHour: 22,
+  nightEndHour: 6,
   /** Available speeds, in ticks per real second. The first one is the default. */
   speeds: [1, 5, 10],
   /** How often the worker advances the world and sends a snapshot to the UI, in ms (≤ 10 per second). */
@@ -43,12 +48,7 @@ export const WORLD_CONFIG = {
   travelTicks: { min: 1, max: 3 },
 
   food: {
-    /** Capacity K, food units (1 unit = 10 satiety), before the abundance multiplier. */
-    capacity: { mean: 30, sd: 12, min: 5, max: 80 } satisfies NormalParams,
-    /** Logistic growth rate r, per day. */
-    growthRate: { mean: 1.0, sd: 0.25, min: 0.4, max: 1.6 } satisfies NormalParams,
-    /** Initial stock as a share of capacity. */
-    initialFill: { mean: 0.7, sd: 0.2, min: 0.3, max: 1.0 } satisfies NormalParams,
+    // Capacity, growth rate and initial fill of each food type live in content/food.ts.
     /** Inflow from outside, share of capacity per day, before the neighbour modifier. */
     inflowPerDay: 0.01,
     /** Inflow multiplier = base + average neighbour fill (0.5…1.5). */
@@ -69,3 +69,25 @@ export const WORLD_CONFIG = {
 export function abundanceMultiplier(id: AbundanceId): number {
   return WORLD_CONFIG.abundance.find((a) => a.id === id)?.multiplier ?? 1;
 }
+
+export const HOMMI_CONFIG = {
+  count: { default: 10, min: 1, max: 100 },
+  defaultSpawnMode: 'together' satisfies SpawnMode,
+  /** Starting age, years. */
+  startAge: { mean: 30, sd: 8, min: 15, max: 50 } satisfies NormalParams,
+  /** Carrying capacity by weight = base + perPoint × trait (spec 4.2). */
+  carry: { base: 50, trait: 'endurance', perPoint: 2 },
+} as const;
+
+/** Action choice (spec 4.4, F-005). */
+export const CHOICE_CONFIG = {
+  /**
+   * Temperature T: the chance to choose an action is proportional to weight^(1/T). T = 1 — the chance
+   * equals the share of the weight; T > 1 — more random; T < 1 — more "rational".
+   */
+  temperature: 1,
+  /** Trait modifier ×(1 + perPoint·(trait − mean)): 1 → ×0.55, 10 → ×1.45. */
+  trait: { mean: 5.5, perPoint: 0.1 },
+  /** Decision log entries kept per hommi. */
+  journalSize: 20,
+} as const;

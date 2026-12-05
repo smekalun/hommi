@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { foodDelta } from './food';
+import { hourOfTick } from './time';
 import { createWorld, step } from './world';
 
 const DT = 1 / 24; // one tick = one hour
@@ -53,29 +54,31 @@ describe('food growth', () => {
 
   it('in a running world stock stays within 0…capacity, no NaN, weather in range', () => {
     const w = createWorld(2024, { locationCount: 40, abundance: 'scarce' });
-    for (const l of w.locations) l.food = 0; // start from an emptied world
+    for (const l of w.locations) l.food.fill(0); // start from an emptied world
     for (let t = 0; t < 24 * 60; t++) {
       step(w);
       for (const l of w.locations) {
-        expect(Number.isNaN(l.food)).toBe(false);
-        expect(l.food).toBeGreaterThanOrEqual(0);
-        expect(l.food).toBeLessThanOrEqual(l.capacity);
+        expect(Number.isNaN(l.food[0]!)).toBe(false);
+        expect(l.food[0]!).toBeGreaterThanOrEqual(0);
+        expect(l.food[0]!).toBeLessThanOrEqual(l.capacity[0]!);
         expect(l.weather).toBeGreaterThanOrEqual(0.5);
         expect(l.weather).toBeLessThanOrEqual(1.5);
       }
     }
     // After 60 days an emptied world has visibly regrown.
-    const avgFill = w.locations.reduce((s, l) => s + l.food / l.capacity, 0) / w.locations.length;
+    const avgFill =
+      w.locations.reduce((s, l) => s + l.food[0]! / l.capacity[0]!, 0) / w.locations.length;
     expect(avgFill).toBeGreaterThan(0.5);
   });
 
   it('weather changes once a day, not every tick', () => {
     const w = createWorld(7);
-    step(w); // tick 0 → new day
+    while (hourOfTick(w.tick) !== 0) step(w);
+    step(w); // midnight → new day
     const first = w.locations.map((l) => l.weather);
     for (let t = 1; t < 24; t++) step(w);
     expect(w.locations.map((l) => l.weather)).toEqual(first);
-    step(w); // tick 24 → next day
+    step(w); // next midnight
     expect(w.locations.map((l) => l.weather)).not.toEqual(first);
   });
 });

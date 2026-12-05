@@ -99,10 +99,10 @@ describe('world generation', () => {
       let count = 0;
       for (let seed = 0; seed < 100; seed++) {
         for (const l of make(seed, 60, a.id).locations) {
-          sum += l.capacity;
+          sum += l.capacity[0]!;
           count++;
-          expect(l.food / l.capacity).toBeGreaterThanOrEqual(0.3 - 1e-9);
-          expect(l.food).toBeLessThanOrEqual(l.capacity + 1e-9);
+          expect(l.food[0]! / l.capacity[0]!).toBeGreaterThanOrEqual(0.3 - 1e-9);
+          expect(l.food[0]!).toBeLessThanOrEqual(l.capacity[0]! + 1e-9);
         }
       }
       expect(sum / count / a.multiplier).toBeGreaterThan(28.5);

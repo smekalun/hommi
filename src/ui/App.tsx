@@ -2,7 +2,10 @@ import { useEffect } from 'react';
 import { SIM_CONFIG } from '../sim/config';
 import { gameTimeOf } from '../sim/engine/time';
 import { DEFAULT_PARAMS } from '../sim/engine/world';
+import { AllHommiPanel } from './AllHommiPanel';
+import { EndBanner, useAllDead } from './EndBanner';
 import { formatGameTime } from './format';
+import { HommiCard } from './HommiCard';
 import { LocationPanel } from './LocationPanel';
 import { MapCanvas } from './MapCanvas';
 import { send } from './simClient';
@@ -13,6 +16,8 @@ export function App() {
   const snapshot = useSimStore((s) => s.snapshot);
   const running = useSimStore((s) => s.running);
   const speed = useSimStore((s) => s.speed);
+  const selectedHommi = useSimStore((s) => s.selectedHommi);
+  const allDead = useAllDead();
 
   useEffect(() => {
     send({ type: 'init', params: DEFAULT_PARAMS });
@@ -28,7 +33,7 @@ export function App() {
       </section>
       <section className="panel">
         <div className="controls">
-          <button onClick={() => send({ type: 'start' })} disabled={running}>
+          <button onClick={() => send({ type: 'start' })} disabled={running || allDead}>
             ▶ Старт
           </button>
           <button onClick={() => send({ type: 'pause' })} disabled={!running}>
@@ -52,11 +57,15 @@ export function App() {
           </span>
         </div>
       </section>
+      <EndBanner />
       <section className="world">
         <div className="panel map-panel">
           <MapCanvas />
         </div>
-        <LocationPanel />
+        <div className="side-column">
+          {selectedHommi !== null ? <HommiCard id={selectedHommi} /> : <LocationPanel />}
+          <AllHommiPanel />
+        </div>
       </section>
     </main>
   );
