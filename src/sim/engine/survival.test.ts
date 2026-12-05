@@ -44,7 +44,7 @@ function context(opts: { skill?: number; stock?: number; capacity?: number; sati
   const food = new Float64Array(FOOD_TYPES.length).fill(opts.stock ?? 30);
   return {
     hommi: { needs, needMax, traits, inventory: new Float64Array(FOOD_TYPES.length), carryMax: 61 },
-    here: { food, capacity },
+    here: { food, capacity, neighbors: [] },
     rng: new Rng(77),
   } satisfies ActionContext;
 }
@@ -80,24 +80,26 @@ describe('normal life', () => {
     expect(zeroHours / hours).toBeLessThan(0.1);
   }, 30_000);
 
-  it('hommi forage, eat, rest and sleep; food leaves the location for the inventory', () => {
+  it('hommi forage, eat, rest, sleep and travel; food leaves the location for the inventory', () => {
     const w = world(11, 10, 'scattered');
     const seen = new Set<string>();
     for (let t = 0; t < 24 * 5; t++) {
       step(w);
       for (const h of w.hommis) seen.add(ACTIONS[h.action]!.id);
     }
-    expect(seen).toEqual(new Set(['sleep', 'rest', 'forage', 'eat']));
+    expect(seen).toEqual(new Set(['sleep', 'rest', 'forage', 'eat', 'travel']));
   });
 });
 
 describe('starvation', () => {
-  it('everybody in one scarce location: more than half die of hunger, none before day 6', () => {
+  it('everybody in one scarce location without roads: more than half die, none before day 6', () => {
     let dead = 0;
     let total = 0;
     let first = Infinity;
     for (let seed = 1; seed <= 10; seed++) {
       const w = world(200 + seed, 10, 'together', true);
+      // Nowhere to go (F-007): the location's own food is all there is.
+      for (const l of w.locations) l.neighbors = [];
       for (let t = 0; t < 24 * 30; t++) step(w);
       for (const h of w.hommis) {
         total++;

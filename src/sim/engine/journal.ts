@@ -22,6 +22,8 @@ export class Journal {
   private readonly reason: Int16Array;
   /** For a choice: bit mask of active modifiers of the chosen action. */
   private readonly mods: Uint32Array;
+  /** For a choice: target location of a trip, -1 otherwise. */
+  private readonly target: Int16Array;
   /** For a choice: desire weights of every action, `actionCount` per entry. */
   private readonly weights: Float64Array;
 
@@ -34,12 +36,14 @@ export class Journal {
     this.action = new Int16Array(size);
     this.reason = new Int16Array(size);
     this.mods = new Uint32Array(size);
+    this.target = new Int16Array(size);
     this.weights = new Float64Array(size * actionCount);
   }
 
-  pushChoice(tick: number, action: number, weights: Float64Array, mods: number): void {
+  pushChoice(tick: number, action: number, weights: Float64Array, mods: number, target = -1): void {
     const i = this.next(tick, CHOICE, action);
     this.mods[i] = mods;
+    this.target[i] = target;
     this.weights.set(weights.subarray(0, this.actionCount), i * this.actionCount);
   }
 
@@ -85,13 +89,15 @@ export class Journal {
         });
       }
       options.sort((x, y) => y.p - x.p);
-      out.push({
+      const entry: JournalEntry = {
         tick,
         kind: 'choice',
         action: a.def.id,
         options,
         modifiers: modifierLabels(a, this.mods[i]!, hourOfTick(tick)),
-      });
+      };
+      if (this.target[i]! >= 0) entry.target = this.target[i]!;
+      out.push(entry);
     }
     return out;
   }

@@ -22,6 +22,11 @@ export function isAsleep(state: HommiState): boolean {
   return actionOf(state)?.sleeping ?? false;
 }
 
+/** On the road between two locations (in neither of them). */
+export function isTravelling(state: HommiState): boolean {
+  return state.travel !== null;
+}
+
 /** Short state in words for lists: «спит» or how awake the hommi is. */
 export function vigourWord(state: HommiState): string {
   return isAsleep(state) ? 'спит' : sleepinessWord(state.needs[SLEEPINESS] ?? 0);

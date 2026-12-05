@@ -22,9 +22,23 @@ export function HommiCard({ id }: { id: number }) {
       <h2>{info.name}</h2>
       <p>
         {yearsWord(state.age)},{' '}
-        <button className="link" onClick={() => selectLocation(state.location)}>
-          {world.locations[state.location]?.name}
-        </button>
+        {state.travel ? (
+          <>
+            идёт:{' '}
+            <button className="link" onClick={() => selectLocation(state.location)}>
+              {world.locations[state.location]?.name}
+            </button>{' '}
+            →{' '}
+            <button className="link" onClick={() => selectLocation(state.travel!.to)}>
+              {world.locations[state.travel.to]?.name}
+            </button>
+            , осталось {hoursWord(state.travel.total - state.travel.done)}
+          </>
+        ) : (
+          <button className="link" onClick={() => selectLocation(state.location)}>
+            {world.locations[state.location]?.name}
+          </button>
+        )}
       </p>
       {state.dead ? (
         <p className="dead-mark">Умер — {deathWord(state).replace(/^умер /, '')}</p>
@@ -37,7 +51,9 @@ export function HommiCard({ id }: { id: number }) {
             }
           />{' '}
           {action ? action.label : 'Ещё ничего не делал'}
-          {state.remaining > 0 && <span className="num"> — ещё ~{hoursWord(state.remaining)}</span>}
+          {state.remaining > 0 && !state.travel && (
+            <span className="num"> — ещё ~{hoursWord(state.remaining)}</span>
+          )}
         </p>
       )}
       <p>Несёт: {carriedWord(state.carried)}</p>

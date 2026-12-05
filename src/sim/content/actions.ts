@@ -2,6 +2,7 @@ import type { Rng } from '../engine/rng';
 import type { DesireId } from './desireScale';
 import { canCarryMore, eat, forage } from './foraging';
 import { needIndex } from './needs';
+import { canTravel, pickTarget, TRAVEL } from './travel';
 
 /**
  * Actions (spec 4.3, 4.4). A new action is a new entry here: the engine applies `effects`, checks the
@@ -21,10 +22,10 @@ export interface ActionDef {
   /** Change of needs per tick, by need id. Values are clamped to the need's range. */
   effects: Readonly<Record<string, number>>;
   /**
-   * How long it lasts: a fixed number of ticks, or until a need falls to `atMost` (checked after
-   * each tick).
+   * How long it lasts: a fixed number of ticks, until a need falls to `atMost` (checked after each
+   * tick), or the travel time of the road taken (only with `travel`).
    */
-  duration: { ticks: number } | { untilNeed: string; atMost: number };
+  duration: { ticks: number } | { untilNeed: string; atMost: number } | { edge: true };
   /** Base desire weight from the verbal scale. */
   desire: DesireId;
   /** Smooth curves multiplied into the weight. */
@@ -43,6 +44,12 @@ export interface ActionDef {
    * moving food between the location and the inventory…
    */
   perform?: (ctx: ActionContext) => void;
+  /**
+   * The action is a trip: when it is chosen, `pickTarget` returns the index of the road in
+   * `ctx.here.neighbors`. On the road the hommi is in no location and cannot be interrupted; on the
+   * last tick it arrives at the other end.
+   */
+  travel?: { pickTarget: (ctx: ActionContext) => number };
 }
 
 /**
@@ -83,7 +90,19 @@ export type ModifierDef =
    * Step by the need's share counting food carried that restores it: «satiety + what is in the
    * pocket». May exceed 1.
    */
-  | ({ kind: 'supply' } & StepModifier);
+  | ({ kind: 'supply' } & StepModifier)
+  /**
+   * Step by how full the hommi's location is with food (0…1, see `locationFill`). With `gate` it
+   * acts in full only when a need (counting food carried, as `supply`) is low: no strength at
+   * `gate.from` or above, full strength at `gate.to` or below.
+   */
+  | { kind: 'fill'; label: string; from: number; to: number; factor: number; gate?: FillGate };
+
+export interface FillGate {
+  need: string;
+  from: number;
+  to: number;
+}
 
 export interface InterruptDef {
   /** UI name of the reason: «Проснулся: сильный голод» uses «сильный голод». */
@@ -108,6 +127,8 @@ export interface HommiView {
 export interface LocationView {
   readonly food: Float64Array;
   readonly capacity: Float64Array;
+  /** Roads from here: neighbour location id and travel time in ticks. */
+  readonly neighbors: readonly { readonly id: number; readonly ticks: number }[];
 }
 
 /** What `available` and `perform` work with. Typed arrays may be changed by `perform`. */
@@ -177,6 +198,8 @@ export const ACTIONS: readonly ActionDef[] = [
     modifiers: [
       { kind: 'trait', trait: 'diligence' },
       { kind: 'timeOfDay', night: 0.1, day: 1 },
+      // The hommi sees that the place is bare: searching it is mostly useless (F-007).
+      { kind: 'fill', label: 'Здесь мало еды', from: 0.5, to: 0, factor: 0.1 },
       // Hunger not covered by the food in the pocket: a fed hommi with an empty pocket still
       // gathers in advance, a hungry one with nothing to eat searches at all costs.
       { kind: 'supply', label: 'Голод', need: 'satiety', from: 1.5, to: 0, factor: 200 },
@@ -195,6 +218,33 @@ export const ACTIONS: readonly ActionDef[] = [
     modifiers: [{ kind: 'need', label: 'Голод', need: 'satiety', from: 0.8, to: 0, factor: 3800 }],
     available: (ctx) => ctx.hommi.inventory.some((n) => n >= 1),
     perform: eat,
+  },
+  {
+    id: 'travel',
+    label: 'Переход',
+    category: 'travel',
+    sleeping: false,
+    effects: { stamina: -TRAVEL.staminaPerTick },
+    duration: { edge: true },
+    // A fed hommi sometimes wanders off for no reason.
+    desire: 'unlikely',
+    modifiers: [
+      { kind: 'timeOfDay', night: 0.1, day: 1 },
+      // Hunger not covered by the food in the pocket, as for foraging, but weaker: a hungry hommi
+      // in a good place mostly searches here.
+      { kind: 'supply', label: 'Голод', need: 'satiety', from: 1.5, to: 0, factor: 50 },
+      // A bare place pushes out only the hungry: a fed hommi with food in hand stays.
+      {
+        kind: 'fill',
+        label: 'Здесь мало еды',
+        from: 0.5,
+        to: 0,
+        factor: 10,
+        gate: { need: 'satiety', from: 0.8, to: 0.3 },
+      },
+    ],
+    available: canTravel,
+    travel: { pickTarget },
   },
 ];
 

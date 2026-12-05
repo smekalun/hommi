@@ -51,6 +51,7 @@ function subject(
     here: {
       food: new Float64Array(FOOD_TYPES.length),
       capacity: new Float64Array(FOOD_TYPES.length),
+      neighbors: [],
     },
     rng: new Rng(seed),
   };
@@ -59,6 +60,7 @@ function subject(
 const NO_FOOD = {
   food: new Float64Array(FOOD_TYPES.length),
   capacity: new Float64Array(FOOD_TYPES.length),
+  neighbors: [],
 };
 
 function frequencies(
@@ -331,7 +333,7 @@ describe('decision log', () => {
     if (entries[0]!.kind === 'choice') {
       // Nothing to eat yet: «Еда» is not an option.
       const options = entries[0]!.options.map((o) => o.action).sort();
-      expect(options).toEqual(['forage', 'rest', 'sleep']);
+      expect(options).toEqual(['forage', 'rest', 'sleep', 'travel']);
     }
   });
 });

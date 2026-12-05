@@ -57,16 +57,28 @@ function layoutOf(world: WorldInfo, width: number, height: number): Layout {
   };
 }
 
-/** Where to draw hommi: dots around a location's circle, or a badge when there are too many. */
+/**
+ * Where to draw hommi: dots around a location's circle, or a badge when there are too many; hommi on
+ * the road — on the road, at the share of it already walked.
+ */
 function hommiMarks(world: WorldInfo, snapshot: WorldSnapshot, lay: Layout) {
   const byLocation = new Map<number, number[]>();
+  const dots: Dot[] = [];
   snapshot.hommi.forEach((h, id) => {
     if (h.dead) return; // the dead are not on the map
+    if (h.travel) {
+      const a = world.locations[h.location];
+      const b = world.locations[h.travel.to];
+      if (!a || !b) return;
+      const k = h.travel.done / Math.max(1, h.travel.total);
+      const [x, y] = lay.toScreen(a.x + (b.x - a.x) * k, a.y + (b.y - a.y) * k);
+      dots.push({ id, x, y });
+      return;
+    }
     const list = byLocation.get(h.location);
     if (list) list.push(id);
     else byLocation.set(h.location, [id]);
   });
-  const dots: Dot[] = [];
   const badges: Badge[] = [];
   for (const [locId, ids] of byLocation) {
     const loc = world.locations[locId];

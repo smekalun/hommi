@@ -19,7 +19,7 @@ function percent(p: number): string {
   return `${Math.round(p * 100)}%`;
 }
 
-function Entry({ e }: { e: JournalEntry }) {
+function Entry({ e, places }: { e: JournalEntry; places: readonly { name: string }[] }) {
   if (e.kind === 'interrupt') {
     const verb = BY_ID.get(e.action)?.sleeping ? 'проснулся' : `бросил «${label(e.action)}»`;
     return (
@@ -31,7 +31,8 @@ function Entry({ e }: { e: JournalEntry }) {
   const weights = e.options.map((o) => `${label(o.action)}: ${o.weight.toPrecision(3)}`).join(', ');
   return (
     <li title={`Веса желания — ${weights}`}>
-      <span className="num">{when(e.tick)}</span> — <b>{label(e.action)}</b>{' '}
+      <span className="num">{when(e.tick)}</span> — <b>{label(e.action)}</b>
+      {e.target !== undefined && <> → {places[e.target]?.name}</>}{' '}
       <span className="num">
         ({e.options.map((o) => `${label(o.action).toLowerCase()} ${percent(o.p)}`).join(', ')})
       </span>
@@ -43,6 +44,7 @@ function Entry({ e }: { e: JournalEntry }) {
 /** «Почему»: the last decisions of the selected hommi, newest first. */
 export function DecisionLog({ id }: { id: number }) {
   const journal = useSimStore((s) => s.snapshot?.journal);
+  const places = useSimStore((s) => s.world?.locations) ?? [];
   const entries = journal?.hommi === id ? journal.entries : [];
   return (
     <>
@@ -52,7 +54,7 @@ export function DecisionLog({ id }: { id: number }) {
       ) : (
         <ul className="journal">
           {entries.map((e, i) => (
-            <Entry key={`${e.tick}-${e.kind}-${i}`} e={e} />
+            <Entry key={`${e.tick}-${e.kind}-${i}`} e={e} places={places} />
           ))}
         </ul>
       )}

@@ -9,7 +9,7 @@ import { Rng } from './rng';
 import { hourOfTick } from './time';
 import { createWorld, snapshotOf, step, worldInfoOf } from './world';
 
-const NO_FOOD = { food: new Float64Array(1), capacity: new Float64Array(1) };
+const NO_FOOD = { food: new Float64Array(1), capacity: new Float64Array(1), neighbors: [] };
 
 const params = (hommiCount: number, spawnMode: 'together' | 'scattered' = 'together') => ({
   locationCount: 20,

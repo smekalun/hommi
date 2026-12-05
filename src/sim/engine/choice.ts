@@ -10,6 +10,7 @@ import {
 import { desireWeight } from '../content/desireScale';
 import { FOOD_TYPES } from '../content/food';
 import { needIndex } from '../content/needs';
+import { locationFill } from '../content/travel';
 import { TRAITS, traitIndex } from '../content/traits';
 import { chance, weightedIndex } from './random';
 import { isNight } from './time';
@@ -47,6 +48,11 @@ interface CompiledModifier {
   label: string;
   /** For 'supply': amount each food type adds to the need per unit carried (0 if it does not). */
   supply: Float64Array | null;
+  /** For 'fill' with a gate: the gate need (-1 — no gate), its bounds and supply per food type. */
+  gateNeed: number;
+  gateFrom: number;
+  gateTo: number;
+  gateSupply: Float64Array | null;
 }
 
 interface CompiledInterrupt {
@@ -60,6 +66,8 @@ export interface CompiledAction {
   needIdx: Int32Array;
   delta: Float64Array;
   fixedTicks: number;
+  /** Lasts the travel time of the road taken (`duration: { edge: true }`). */
+  edge: boolean;
   /** For "until a need falls to atMost" actions: the need index, otherwise -1. */
   untilNeed: number;
   atMost: number;
@@ -81,11 +89,15 @@ export function compileActions(defs: readonly ActionDef[]): ActionSet {
     const entries = Object.entries(def.effects);
     const d = def.duration;
     if ((def.modifiers?.length ?? 0) > 32) throw new Error(`Too many modifiers: ${def.id}`);
+    if ('edge' in d !== (def.travel !== undefined)) {
+      throw new Error(`Travel and edge duration go together: ${def.id}`);
+    }
     return {
       def,
       needIdx: Int32Array.from(entries.map(([id]) => needIndex(id))),
       delta: Float64Array.from(entries.map(([, v]) => v)),
       fixedTicks: 'ticks' in d ? d.ticks : 0,
+      edge: 'edge' in d,
       untilNeed: 'untilNeed' in d ? needIndex(d.untilNeed) : -1,
       atMost: 'untilNeed' in d ? d.atMost : 0,
       base: desireWeight(def.desire),
@@ -114,7 +126,19 @@ function compileCurve(c: CurveDef): CompiledCurve {
 }
 
 function compileModifier(m: ModifierDef): CompiledModifier {
-  const base = { night: 1, day: 1, from: 0, to: 0, factor: 1, index: -1, supply: null };
+  const base = {
+    night: 1,
+    day: 1,
+    from: 0,
+    to: 0,
+    factor: 1,
+    index: -1,
+    supply: null,
+    gateNeed: -1,
+    gateFrom: 0,
+    gateTo: 0,
+    gateSupply: null,
+  };
   switch (m.kind) {
     case 'trait': {
       const index = traitIndex(m.trait);
@@ -133,15 +157,28 @@ function compileModifier(m: ModifierDef): CompiledModifier {
         to: m.to,
         factor: m.factor,
         label: m.label,
-        supply:
-          m.kind === 'supply'
-            ? Float64Array.from(FOOD_TYPES, (f) =>
-                f.restores.need === m.need ? f.restores.amount : 0,
-              )
-            : null,
+        supply: m.kind === 'supply' ? supplyOf(m.need) : null,
       };
     }
+    case 'fill':
+      return {
+        ...base,
+        kind: 'fill',
+        from: m.from,
+        to: m.to,
+        factor: m.factor,
+        label: m.label,
+        gateNeed: m.gate ? needIndex(m.gate.need) : -1,
+        gateFrom: m.gate?.from ?? 0,
+        gateTo: m.gate?.to ?? 0,
+        gateSupply: m.gate ? supplyOf(m.gate.need) : null,
+      };
   }
+}
+
+/** Amount each food type adds to a need per unit carried (0 if it does not). */
+function supplyOf(need: string): Float64Array {
+  return Float64Array.from(FOOD_TYPES, (f) => (f.restores.need === need ? f.restores.amount : 0));
 }
 
 export const DEFAULT_ACTIONS: ActionSet = compileActions(ACTIONS);
@@ -172,19 +209,35 @@ function modifierFactor(m: CompiledModifier, ctx: ChoiceSubject, hour: number): 
       return isNight(hour) ? m.night : m.day;
     case 'need':
       return stepFactor(m, share(h, m.index));
-    case 'supply': {
-      let v = h.needs[m.index]!;
-      for (let t = 0; t < m.supply!.length; t++) v += h.inventory[t]! * m.supply![t]!;
-      const max = h.needMax[m.index]!;
-      return stepFactor(m, max > 0 ? v / max : 0);
+    case 'supply':
+      return stepFactor(m, supplyShare(h, m.index, m.supply!));
+    case 'fill': {
+      let strength = smoothStep(m.from, m.to, locationFill(ctx.here));
+      if (m.gateNeed >= 0) {
+        strength *= smoothStep(m.gateFrom, m.gateTo, supplyShare(h, m.gateNeed, m.gateSupply!));
+      }
+      return Math.pow(m.factor, strength);
     }
   }
 }
 
+/** Share of a need's maximum counting the food carried that restores it; may exceed 1. */
+function supplyShare(h: HommiView, need: number, supply: Float64Array): number {
+  let v = h.needs[need]!;
+  for (let t = 0; t < supply.length; t++) v += h.inventory[t]! * supply[t]!;
+  const max = h.needMax[need]!;
+  return max > 0 ? v / max : 0;
+}
+
+/** 0 at `from` or beyond, 1 at `to` or beyond, smooth in between. */
+function smoothStep(from: number, to: number, s: number): number {
+  const t = clamp01((from - s) / (from - to));
+  return t * t * (3 - 2 * t);
+}
+
 /** ×1 at `from`, ×factor at `to`, a smooth step in between, geometric in the multiplier. */
 function stepFactor(m: CompiledModifier, s: number): number {
-  const t = clamp01((m.from - s) / (m.from - m.to));
-  return Math.pow(m.factor, t * t * (3 - 2 * t));
+  return Math.pow(m.factor, smoothStep(m.from, m.to, s));
 }
 
 function clamp01(x: number): number {

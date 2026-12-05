@@ -23,7 +23,7 @@ export function LocationPanel() {
   const here = snapshot
     ? world.hommi.filter((h) => {
         const s = snapshot.hommi[h.id];
-        return s?.location === loc.id && !s.dead;
+        return s?.location === loc.id && !s.dead && !s.travel;
       })
     : [];
   return (

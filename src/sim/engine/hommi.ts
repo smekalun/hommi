@@ -28,13 +28,18 @@ export interface Hommi {
   needs: Float64Array;
   /** Need maxima in NEEDS order (derived from traits; traits do not change in MVP). */
   needMax: Float64Array;
+  /** Current location; on the road — the one the hommi left (it arrives on the last tick). */
   location: number;
+  /** On the road: id of the location the hommi is going to; -1 otherwise. */
+  travelTo: number;
   /** Index in the action set of the current action (or the last one, if `actionDone`); -1 before the first tick. */
   action: number;
   /** The action has finished: on the next tick the hommi chooses a new one. */
   actionDone: boolean;
   /** Ticks already spent in the current action. */
   actionTicks: number;
+  /** Length of the current action in ticks (fixed or the road's travel time); 0 for "until a need". */
+  actionLength: number;
   /** Last decisions and interrupts. */
   journal: Journal;
   /** Units carried per food type (FOOD_TYPES order). */
@@ -83,9 +88,11 @@ export function createHommis(
       needs,
       needMax,
       location: spawnMode === 'together' ? home : int(rng, 0, locationCount - 1),
+      travelTo: -1,
       action: -1,
       actionDone: true,
       actionTicks: 0,
+      actionLength: 0,
       journal: new Journal(CHOICE_CONFIG.journalSize, set.actions.length),
       inventory: new Float64Array(FOOD_TYPES.length),
       carryMax: c.base + c.perPoint * traits[traitIndex(c.trait)]!,
@@ -186,7 +193,8 @@ export function stepHommi(
   }
   if (checkDeath(h, tick)) return;
 
-  if (!h.actionDone) {
+  // A trip is never interrupted: the hommi is on the road.
+  if (!h.actionDone && h.travelTo < 0) {
     const reason = rollInterrupt(set.actions[h.action]!, ctx);
     if (reason >= 0) {
       h.journal.pushInterrupt(tick, h.action, reason);
@@ -196,12 +204,15 @@ export function stepHommi(
 
   if (h.actionDone) {
     const chosen = chooseAction(set, ctx, hour);
-    h.journal.pushChoice(
-      tick,
-      chosen,
-      set.scratch,
-      activeModifiers(set.actions[chosen]!, ctx, hour),
-    );
+    const c = set.actions[chosen]!;
+    h.actionLength = c.fixedTicks;
+    h.travelTo = -1;
+    if (c.def.travel) {
+      const road = here.neighbors[c.def.travel.pickTarget(ctx)]!;
+      h.travelTo = road.id;
+      h.actionLength = road.ticks;
+    }
+    h.journal.pushChoice(tick, chosen, set.scratch, activeModifiers(c, ctx, hour), h.travelTo);
     h.action = chosen;
     h.actionDone = false;
     h.actionTicks = 0;
@@ -213,8 +224,15 @@ export function stepHommi(
   h.actionTicks++;
   if (checkDeath(h, tick)) return;
 
-  const done = a.untilNeed >= 0 ? h.needs[a.untilNeed]! <= a.atMost : h.actionTicks >= a.fixedTicks;
-  if (done) h.actionDone = true;
+  const done =
+    a.untilNeed >= 0 ? h.needs[a.untilNeed]! <= a.atMost : h.actionTicks >= h.actionLength;
+  if (done) {
+    h.actionDone = true;
+    if (h.travelTo >= 0) {
+      h.location = h.travelTo;
+      h.travelTo = -1;
+    }
+  }
 }
 
 function addNeed(h: Hommi, i: number, delta: number): void {
@@ -230,6 +248,8 @@ function checkDeath(h: Hommi, tick: number): boolean {
       h.diedAt = tick;
       h.deathCause = cause;
       h.actionDone = true;
+      // Died on the road: counted in the location it left.
+      h.travelTo = -1;
       return true;
     }
   }
@@ -248,6 +268,10 @@ export function hommiStateOf(h: Hommi, set: ActionSet = DEFAULT_ACTIONS): HommiS
     location: h.location,
     action: a ? a.def.id : null,
     remaining: a && !h.actionDone ? remainingTicks(h, a) : 0,
+    travel:
+      h.travelTo >= 0 && !h.actionDone
+        ? { to: h.travelTo, done: h.actionTicks, total: h.actionLength }
+        : null,
     age: h.ageTicks / TICKS_PER_YEAR,
     needs: Array.from(h.needs),
     carried: Array.from(h.inventory),
@@ -256,7 +280,7 @@ export function hommiStateOf(h: Hommi, set: ActionSet = DEFAULT_ACTIONS): HommiS
 }
 
 function remainingTicks(h: Hommi, a: CompiledAction): number {
-  if (a.untilNeed < 0) return Math.max(0, a.fixedTicks - h.actionTicks);
+  if (a.untilNeed < 0) return Math.max(0, h.actionLength - h.actionTicks);
   let rate = 0;
   for (let i = 0; i < a.needIdx.length; i++) if (a.needIdx[i] === a.untilNeed) rate = a.delta[i]!;
   if (rate >= 0) return 0;

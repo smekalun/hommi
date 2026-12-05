@@ -63,6 +63,11 @@ export interface HommiState {
   action: string | null;
   /** Ticks left in the action, 0 if it has just finished (an estimate for "until a need is met"). */
   remaining: number;
+  /**
+   * On the road (in no location): where to, ticks walked and the road's travel time. `location` is
+   * the location left. Null otherwise, also on the tick of arrival.
+   */
+  travel: { to: number; done: number; total: number } | null;
   /** Age in years (fractional). */
   age: number;
   /** Need values in NEEDS order. */
@@ -104,6 +109,8 @@ export type JournalEntry =
       options: JournalOption[];
       /** UI names of the modifiers that acted on the chosen action («Ночь», «Сильный голод»). */
       modifiers: string[];
+      /** For a trip: id of the target location. */
+      target?: number;
     }
   | {
       tick: number;
